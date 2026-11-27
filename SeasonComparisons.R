@@ -12,32 +12,15 @@ library(maptiles)
 
 compare_selection_frequency <- function(group_name) {
   
-  spring_group <- group_name
-  fall_group <- group_name
-  
-  if (group_name == "nocturnal_takeoff") {
-    fall_group <- "takeoff_birds"
-  } else if (group_name == "takeoff_birds") {
-    spring_group <- "nocturnal_takeoff"
-  } else if (group_name == "nocturnal_land") {
-    fall_group <- "land_birds"
-  } else if (group_name == "land_birds") {
-    spring_group <- "nocturnal_land"
-  } else if (group_name == "day_birds") {
-    fall_group <- "diurnal_birds"
-  } else if (group_name == "diurnal_birds") {
-    spring_group <- "day_birds"
-  } else if (group_name == "all_bats") {
-    fall_group <- "bats"
-  } else if (group_name == "bats") {
-    spring_group <- "all_bats"
-  }
+  # Point directly to effortCorrected/<Season>/<Group>
   spring_dir <- file.path("prioritizrOutput", 
+                          "effortCorrected",
                           "Spring", 
-                          spring_group)
+                          group_name)
   fall_dir   <- file.path("prioritizrOutput", 
-                          "Fall Migration", 
-                          fall_group)
+                          "effortCorrected",
+                          "Fall", 
+                          group_name)
   
   if (!dir.exists(spring_dir) || !dir.exists(fall_dir)) {
     stop(sprintf("Directory missing. Checked:\n- Spring: %s\n- Fall: %s", 
@@ -50,7 +33,7 @@ compare_selection_frequency <- function(group_name) {
                              pattern = "^scenario_.*\\.rds$", 
                              full.names = TRUE)
   if (length(spring_files) == 0) stop(sprintf("No Spring scenarios found for %s", 
-                                              spring_group))
+                                              group_name))
   
   first_spring <- readRDS(spring_files[1])
   spring_sum <- terra::unwrap(first_spring$solution_raster)
@@ -66,7 +49,7 @@ compare_selection_frequency <- function(group_name) {
                            pattern = "^scenario_.*\\.rds$", 
                            full.names = TRUE)
   if (length(fall_files) == 0) stop(sprintf("No Fall scenarios found for %s", 
-                                            fall_group))
+                                            group_name))
   
   first_fall <- readRDS(fall_files[1])
   fall_sum <- terra::unwrap(first_fall$solution_raster)
@@ -111,19 +94,19 @@ compare_selection_frequency <- function(group_name) {
                                   spring_cropped, 
                                   method = "near")
   
-#classification of pixes
+  # Classification of pixels (any overlap across scenarios -> Both Seasons)
   cat_raster <- spring_cropped * 0
   
   s_valid <- !is.na(spring_cropped) & (spring_cropped > 0)
   f_valid <- !is.na(fall_aligned) & (fall_aligned > 0)
   
-  is_both  <- s_valid & f_valid
+  is_both   <- s_valid & f_valid
   is_spring <- s_valid & !f_valid
-  is_fall <- !s_valid & f_valid
+  is_fall   <- !s_valid & f_valid
   
   cat_raster[is_spring] <- 1
-  cat_raster[is_fall] <- 2
-  cat_raster[is_both] <- 3
+  cat_raster[is_fall]   <- 2
+  cat_raster[is_both]   <- 3
   cat_raster[!(is_spring | is_fall | is_both)] <- NA
   
   # Convert to factor 
@@ -140,8 +123,8 @@ compare_selection_frequency <- function(group_name) {
     tidyterra::geom_spatraster(data = cat_raster, na.rm = TRUE, alpha = 0.9) + 
     scale_fill_manual(
       values = c(
-        "Spring Only" = "#2E5266", 
-        "Fall Only" = "#E9C46A", 
+        "Spring Only"  = "#2E5266", 
+        "Fall Only"    = "#E9C46A", 
         "Both Seasons" = "#519872"
       ),
       name = "Migration Seasonality",
@@ -157,8 +140,9 @@ compare_selection_frequency <- function(group_name) {
       expand = FALSE
     ) 
   
-  # Save output
+  # Save output inside effortCorrected/Seasonal_Comparisons
   output_dir <- file.path("prioritizrOutput", 
+                          "effortCorrected",
                           "Seasonal_Comparisons")
   if (!dir.exists(output_dir)) {
     dir.create(output_dir, recursive = TRUE)
@@ -174,20 +158,12 @@ compare_selection_frequency <- function(group_name) {
   return(p)
 }
 
-# All nocturnal birds
+# Run with the standardized group names
 compare_selection_frequency(group_name = "nocturnal_birds")
-
-# Nocturnal birds takeoff
-compare_selection_frequency(group_name = "takeoff_birds")
-
-# Nocturnal birds landing
-compare_selection_frequency(group_name = "land_birds")
-
-# Diurnal birds
+compare_selection_frequency(group_name = "nocturnal_takeoff")
+compare_selection_frequency(group_name = "nocturnal_land")
 compare_selection_frequency(group_name = "day_birds")
-
-# Bats
-compare_selection_frequency(group_name = "all_bats")
+compare_selection_frequency(group_name = "bats")
 
 #===========================================================
 # identifying seasonal hotspots
