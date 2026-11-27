@@ -89,466 +89,393 @@ fall_day_kappa <- calculate_kappa(flights_sf = fall_day_bird,
 fall_bats_kappa <- calculate_kappa(flights_sf = fall_bats, 
                                      season = "Fall Migration")
 
-#====================================================================
-# Simulate tower-to-tower biased random walk 
-#====================================================================
-#based on the first point in the GLWS not tagging location
 
-simulate_tower_brw <- function(flights_sf,
-                               effort_df,
-                               glws_poly,
-                               season = "Spring",
-                               kappa = NULL,
-                               max_step_km = NULL,
-                               seed = 42) {
+# ==============================================================================
+# Continuous-Space Biased random walk + Tower Detection
+# ==============================================================================
+library(dplyr)
+library(sf)
+library(circular)
+
+# Create the station file for plotting later (run once)
+stations <- read.csv("StationDownloads/Motus-data-region-undefined_stations_downloaded-2026-09-09.csv")
+stations.sf <- st_as_sf(stations,
+                        coords = c("longitude", "latitude"),
+                        crs = 4326)
+stations_pj <- st_transform(stations.sf, crs = 3978)
+
+GLWatershed <- st_read("./greatlakes_subbasins/greatlakes_subbasins.shp", quiet = TRUE)
+GLWS_proj2 <- st_transform(GLWatershed, crs = 3978)
+
+# Filter points outside of the watershed
+stations_pj2 <- stations_pj %>%
+  st_filter(GLWS_proj2)
+
+##################################################################
+
+#the function 
+run_great_lakes_brw <- function(
+    true_flights_sf,            # True Motus flights (sf) for one group
+    study_poly_sf = GLWS_proj2, # Great Lakes watershed polygon (EPSG:3978)
+    towers_sf = stations_pj2,   # Filtered watershed station towers (EPSG:3978)
+    season = "Spring",          # "Spring" (flies North, +pi/2) or "Fall" (flies South, -pi/2)
+    n_reps = 50,                # Monte Carlo replicates per individual (50 for large groups, 100-200 for small)
+    start_lat_spring = 39.9,    # Fixed starting latitude for Spring (39.9°N)
+    start_lat_fall = 50.9,      # Fixed starting latitude for Fall (50.9°N)
+    kappa_range = c(2.5, 4.5),  # Per-track N/S concentration range (±30° to ±43° cone)
+    s_mean_kmh = NULL,          # Automatically calculated per group from true_flights_sf
+    s_sd_kmh = NULL,            # Automatically calculated per group from true_flights_sf
+    step_mins = 10,             # Minutes per simulation step (10 mins)
+    target_dist_km = 2000,      # Target cumulative distance (km) so even slow groups cross the basin
+    r_detect_km = 10,           # Tower detection radius (10 km)
+    p_detect = 0.85,            # Base detection probability when inside radius
+    seed = 123,
+    chunk_size = 25             # Runs 25 reps at a time so R never hits RAM swap
+) {
   set.seed(seed)
-  target_bearing <- if (grepl("Spring", 
-                              season, 
-                              ignore.case = TRUE)) 0 else pi
-  # kappa if missing
-  if (is.null(kappa)) {
-    kappa <- calculate_kappa(flights_sf, 
-                             season = season)
+  
+  # Calculate flight speed mean & SD from true_flights_sf per group
+  if (is.null(s_mean_kmh) || is.null(s_sd_kmh)) {
+    speed_col <- intersect(c("speedKmH", "step_speed_kmh", "speed_kmh", "speed", "rate_kmh"), names(true_flights_sf))[1]
+    if (is.na(speed_col)) {
+      stop("Could not find a speed column in true_flights_sf; pass s_mean_kmh / s_sd_kmh or check column name.")
+    }
+    group_speeds <- true_flights_sf[[speed_col]]
+    group_speeds <- group_speeds[is.finite(group_speeds) & group_speeds > 0 & group_speeds < 150]
+    if (is.null(s_mean_kmh)) s_mean_kmh <- mean(group_speeds, na.rm = TRUE)
+    if (is.null(s_sd_kmh))   s_sd_kmh   <- sd(group_speeds, na.rm = TRUE)
   }
   
-  # fitting step lengths of true flights to a gamma distribution
-  # sort chronologically by individual, get their first Great Lakes entry point
-  emp_df <- st_drop_geometry(flights_sf) %>%
-    arrange(tagDeployID, as.POSIXct(tsEnd_dt))
-  emp_km <- emp_df$distance_km
-  #remove any NAs and any zeros
-  emp_km <- emp_km[!is.na(emp_km) & emp_km > 1] 
+  # Time & directional setup (scales max_hours automatically by group speed)
+  step_hours <- step_mins / 60
+  max_hours  <- target_dist_km / s_mean_kmh
+  n_steps    <- as.integer(max_hours / step_hours)
+  is_spring  <- grepl("Spring", season, ignore.case = TRUE)
+  target_dir <- if (is_spring) pi / 2 else -pi / 2
   
-  # Use 99th percentile of flights as the max for the distribution
-  step_cap <- if (is.null(max_step_km)) quantile(emp_km, 
-                                                 0.99, 
-                                                 na.rm = TRUE) else max_step_km
-  emp_km <- emp_km[emp_km <= step_cap]
-  
-  #this determines where the curve's peak is
-  g_shape <- (mean(emp_km, na.rm = TRUE) / sd(emp_km, na.rm = TRUE))^2
-  #this determines the scale of the axis 
-  g_scale <- (sd(emp_km, na.rm = TRUE)^2) / mean(emp_km, na.rm = TRUE)
-  
-  # Summarize each animal's Great Lakes entry spot, species, year, and number of steps
-  birds <- emp_df %>%
-    filter(!is.na(lon_previous), 
-           !is.na(lat_previous), !is.na(year_end)) %>%
-    group_by(tagDeployID, 
-             species, 
-             year_end, 
-             lon_tagSite, 
-             lat_tagSite) %>%
-    summarise(
-      start_lon = first(lon_previous),
-      start_lat = first(lat_previous),
-      n_steps   = n(),
-      first_ts  = min(as.POSIXct(tsEnd_dt), na.rm = TRUE),
-      .groups   = "drop"
+  # set start point to 39.9N (Spring) or 50.9N (Fall)
+  true_starts_df <- true_flights_sf %>%
+    st_drop_geometry() %>%
+    group_by(tagDeployID) %>%
+    slice(1) %>%
+    ungroup() %>%
+    mutate(
+      ID            = row_number(),
+      sim_start_lon = lon_previous,
+      sim_start_lat = if (is_spring) {
+        start_lat_spring
+      } else {
+        pmax(lat_previous, start_lat_fall)
+      }
     )
   
-  # Pre-filter active towers by year once so it doesnt re-filter inside the loop
-  valid_towers <- effort_df %>%
-    filter(active_days >= 1, !is.na(longitude), !is.na(latitude)) %>%
-    mutate(log_effort = log(active_days + 1))
-  towers_by_year <- split(valid_towers, valid_towers$year)
+  # Keep individual species & deployment timestamp metadata for downstream prioritizr pipeline
+  ind_meta <- true_starts_df %>%
+    dplyr::select(ID, tagDeployID, species, tsEnd_dt)
   
-  # make emplty vectors to store steps fast
-  max_segs <- sum(birds$n_steps)
-  out_tagDeployID <- vector("character", max_segs)
-  out_species <- vector("character", max_segs)
-  out_stationID <- vector("integer", max_segs)
-  out_lon_previous <- vector("numeric", max_segs)
-  out_lat_previous <- vector("numeric", max_segs)
-  out_lon <- vector("numeric", max_segs)
-  out_lat <- vector("numeric", max_segs)
-  out_lon_tagSite <- vector("numeric", max_segs)
-  out_lat_tagSite <- vector("numeric", max_segs)
-  out_year_end <- vector("integer", max_segs)
-  out_distance_km <- vector("numeric", max_segs)
-  out_tsEnd_dt <- rep(birds$first_ts[1], max_segs)
+  start_coords <- st_as_sf(true_starts_df, coords = c("sim_start_lon", "sim_start_lat"), crs = 4326) %>%
+    st_transform(3978) %>%
+    st_coordinates()
   
-  rad <- pi / 180
-  k <- 0L
+  n_animals <- nrow(start_coords)
   
-  for (b in seq_len(nrow(birds))) {
-    # Active towers in this individual's migration year
-    #to make sure they didn't fly to towers that didn't exist yet
-    towers_yr <- towers_by_year[[as.character(birds$year_end[b])]]
-    if (is.null(towers_yr) || nrow(towers_yr) < 2) next
+  # Build effort-weighted tower buffers
+  effort_rds <- ifelse(is_spring, "SpringDepsDuration.rds", "FallDepsDuration.rds")
+  
+  station_effort_summary <- readRDS(effort_rds) %>%
+    group_by(stationID) %>%
+    summarise(active_days = sum(active_days, na.rm = TRUE), .groups = "drop") %>%
+    filter(active_days > 0)
+  
+  tow_buffers <- towers_sf %>%
+    filter(isBadStation == "false", nAnt > 0) %>%
+    inner_join(station_effort_summary, by = "stationID") %>%
+    mutate(
+      effort_scale = log(active_days + 1) / max(log(active_days + 1), na.rm = TRUE),
+      p_det_eff    = p_detect * effort_scale
+    ) %>%
+    select(stationID, name, p_det_eff) %>%
+    st_buffer(dist = r_detect_km * 1000)
+  
+  tow_bbox  <- st_bbox(tow_buffers)
+  tow_meta  <- st_drop_geometry(tow_buffers)
+  zero_circ <- circular::circular(0)
+  
+  # Simulate all tracks in lightweight chunks so peak RAM stays low
+  rep_chunks   <- split(seq_len(n_reps), ceiling(seq_len(n_reps) / chunk_size))
+  flights_list <- vector("list", length(rep_chunks))
+  
+  for (c_idx in seq_along(rep_chunks)) {
+    reps_sub <- rep_chunks[[c_idx]]
+    n_sub    <- length(reps_sub)
+    n_tracks <- n_animals * n_sub
     
-    t_id      <- towers_yr$stationID
-    t_lon     <- towers_yr$longitude
-    t_lat     <- towers_yr$latitude
-    t_log_eff <- towers_yr$log_effort
+    track_id  <- rep(seq_len(n_animals), times = n_sub)
+    track_rep <- rep(reps_sub, each = n_animals)
     
-    # Start the walk at the bird's first observed Great Lakes entry point
-    curr_lon <- birds$start_lon[b]
-    curr_lat <- birds$start_lat[b]
-    curr_id  <- NA_integer_
+    x0_vec <- start_coords[track_id, 1]
+    y0_vec <- start_coords[track_id, 2]
     
-    for (s in seq_len(birds$n_steps[b])) {
-      # Exclude the station the animal is currently standing at so they
-      #have to move
-      not_curr <- if (is.na(curr_id)) rep(TRUE, length(t_id)) else (t_id != curr_id)
-      
-      # Great-circle Haversine distance (km) from current location to 
-      #all candidate stations
-      dlat <- (t_lat - curr_lat) * rad
-      dlon <- (t_lon - curr_lon) * rad
-      #accounts for the curvature of the earth
-      a <- sin(dlat / 2)^2 + cos(curr_lat * rad) * cos(t_lat * rad) * sin(dlon / 2)^2
-      #converts a back to rad and then km
-      dist_km <- 2 * 6371 * asin(pmin(1, sqrt(a)))
-      
-      # Keep candidate towers within min/max
-      idx <- which(not_curr & dist_km > 1 & dist_km <= step_cap)
-      if (length(idx) == 0) break
-      #keep only matching rows within the min/max steps
-      d_sub <- dist_km[idx]
-      c_lon <- t_lon[idx]
-      c_lat <- t_lat[idx]
-      
-      # Compass bearing (radians) from current location to each candidate tower
-      phi1 <- curr_lat * rad
-      phi2 <- c_lat * rad
-      dlon_sub <- (c_lon - curr_lon) * rad
-      bearing <- atan2(
-        sin(dlon_sub) * cos(phi2),
-        cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dlon_sub)
+    ind_kappa <- runif(n_tracks, min = min(kappa_range), max = max(kappa_range))
+    ind_dir   <- rnorm(n_tracks, mean = target_dir, sd = pi / 16)
+    
+    # Matrix of step lengths (rows = n_steps - 1, cols = n_tracks)
+    v_mat <- matrix(
+      pmax(500, rnorm((n_steps - 1) * n_tracks, mean = s_mean_kmh, sd = s_sd_kmh) * step_hours * 1000),
+      nrow = n_steps - 1,
+      ncol = n_tracks
+    )
+    
+    # Matrix of turning angles around each track's preferred heading (von Mises deviations + ind_dir)
+    # Draws von Mises deviations centered at 0 for each track's kappa, then adds ind_dir
+    dev_mat <- vapply(
+      ind_kappa,
+      function(k) as.numeric(circular::rvonmises(n_steps - 2, mu = zero_circ, kappa = k)),
+      numeric(n_steps - 2)
+    )
+    theta_mat <- rbind(ind_dir, sweep(dev_mat, 2, ind_dir, "+"))
+    
+    # Cumulative X and Y positions across all tracks simultaneously
+    dx_mat <- v_mat * cos(theta_mat)
+    dy_mat <- v_mat * sin(theta_mat)
+    
+    x_mat <- rbind(x0_vec, sweep(apply(dx_mat, 2, cumsum), 2, x0_vec, "+"))
+    y_mat <- rbind(y0_vec, sweep(apply(dy_mat, 2, cumsum), 2, y0_vec, "+"))
+    
+    brw_sub <- data.frame(
+      rep       = rep(track_rep, each = n_steps),
+      ID        = rep(track_id, each = n_steps),
+      kappa_sim = rep(ind_kappa, each = n_steps),
+      time_mins = rep((0:(n_steps - 1)) * step_mins, times = n_tracks),
+      x_flight  = as.vector(x_mat),
+      y_flight  = as.vector(y_mat)
+    )
+    
+    # Pre-filter points to tower bounding box before sf spatial intersection (massive speedup)
+    brw_candidates <- brw_sub %>%
+      filter(
+        x_flight >= tow_bbox["xmin"], x_flight <= tow_bbox["xmax"],
+        y_flight >= tow_bbox["ymin"], y_flight <= tow_bbox["ymax"]
       )
+    
+    if (nrow(brw_candidates) > 0) {
+      brw_sf  <- st_as_sf(brw_candidates, coords = c("x_flight", "y_flight"), crs = 3978, remove = FALSE)
+      hits    <- st_intersects(brw_sf, tow_buffers)
+      hit_idx <- rep(seq_along(hits), lengths(hits))
+      buf_idx <- unlist(hits)
       
-      # Assign each station a probability score
-      # Selection weight: directional bias 
-      #and step-length likelihood 
-      # also considering station effort
-      w <- exp(kappa * cos(bearing - target_bearing)) *
-        dgamma(d_sub, shape = g_shape, scale = g_scale) *
-        t_log_eff[idx]
+      detects_sub <- bind_cols(brw_candidates[hit_idx, ], tow_meta[buf_idx, ]) %>%
+        mutate(detect = rbinom(n(), size = 1, prob = p_det_eff)) %>%
+        filter(detect == 1) %>%
+        arrange(rep, ID, time_mins)
       
-      #this looks at the weights and selects one station
-      if (sum(w, na.rm = TRUE) <= 0) break
-      chosen_pos <- sample.int(length(idx), 1, prob = w)
-      chosen_idx <- idx[chosen_pos]
-      
-      # Store plain values for this chosen step (avoids slow sf creation inside loop)
-      k <- k + 1L
-      out_tagDeployID[k]  <- as.character(birds$tagDeployID[b])
-      out_species[k]      <- as.character(birds$species[b])
-      out_stationID[k]    <- t_id[chosen_idx]
-      out_lon_previous[k] <- curr_lon
-      out_lat_previous[k] <- curr_lat
-      out_lon[k]          <- t_lon[chosen_idx]
-      out_lat[k]          <- t_lat[chosen_idx]
-      out_lon_tagSite[k]  <- birds$lon_tagSite[b]
-      out_lat_tagSite[k]  <- birds$lat_tagSite[b]
-      out_year_end[k]     <- birds$year_end[b]
-      out_distance_km[k]  <- d_sub[chosen_pos]
-      out_tsEnd_dt[k]     <- birds$first_ts[b]
-      
-      # Update current position and station ID for the next step
-      curr_lon <- t_lon[chosen_idx]
-      curr_lat <- t_lat[chosen_idx]
-      curr_id  <- t_id[chosen_idx]
+      # convert to station-to-station flights
+      flights_list[[c_idx]] <- detects_sub %>%
+        group_by(rep, ID) %>%
+        # If a bird is inside two overlapping tower buffers at the exact same timestamp, keep the higher-effort tower
+        arrange(rep, ID, time_mins, desc(p_det_eff)) %>%
+        distinct(rep, ID, time_mins, .keep_all = TRUE) %>%
+        filter(stationID != lag(stationID, default = -999999)) %>%
+        mutate(
+          stationID_prev = lag(stationID),
+          name_prev      = lag(name),
+          x_prev         = lag(x_flight),
+          y_prev         = lag(y_flight),
+          time_prev_mins = lag(time_mins)
+        ) %>%
+        filter(!is.na(stationID_prev)) %>%
+        ungroup()
     }
+    
+    rm(v_mat, dev_mat, theta_mat, x_mat, y_mat, brw_sub, brw_candidates)
+    gc()
   }
   
-  # Stop if nothing simulated
-  if (k == 0L) stop("No simulated tracks generated—check year matching and tower coordinates.")
+  sim_flights_df <- bind_rows(flights_list) %>%
+    left_join(ind_meta, by = "ID")
   
-  # Trim previous vectors to actual simulated segments
-  seq_k <- seq_len(k)
-  sim_df <- data.frame(
-    tagDeployID = out_tagDeployID[seq_k],
-    species  = out_species[seq_k],
-    stationID = out_stationID[seq_k],
-    lon_previous = out_lon_previous[seq_k],
-    lat_previous = out_lat_previous[seq_k],
-    lon = out_lon[seq_k],
-    lat = out_lat[seq_k],
-    lon_tagSite = out_lon_tagSite[seq_k],
-    lat_tagSite = out_lat_tagSite[seq_k],
-    year_end = out_year_end[seq_k],
-    distance_km = out_distance_km[seq_k],
-    tsEnd_dt = out_tsEnd_dt[seq_k],
-    stringsAsFactors = FALSE
+  # Convert station-to-station segments into LINESTRING sf ready for prioritizrPrep_pipeline()
+  wkt_lines <- sprintf(
+    "LINESTRING(%f %f, %f %f)",
+    sim_flights_df$x_prev, sim_flights_df$y_prev,
+    sim_flights_df$x_flight, sim_flights_df$y_flight
   )
   
-  # Build all spatial linestrings at once instead of one segment at a time
-  geoms <- lapply(seq_k, function(j) {
-    st_linestring(matrix(c(sim_df$lon_previous[j], sim_df$lon[j],
-                           sim_df$lat_previous[j], sim_df$lat[j]), ncol = 2))
-  })
-  sim_all <- st_sf(sim_df, geometry = st_sfc(geoms, crs = 4326))
+  sim_flights_sf <- st_sf(
+    sim_flights_df,
+    geometry = st_as_sfc(wkt_lines, crs = st_crs(true_flights_sf))
+  )
   
-  # Keep only simulated flights with at least one station inside the GLWS
-  glws_proj <- if (st_crs(glws_poly) == st_crs(3348)) glws_poly else st_transform(st_union(glws_poly), crs = 3348)
-  end_pts   <- st_as_sf(sim_df, 
-                        coords = c("lon", "lat"), 
-                        crs = 4326) %>% st_transform(3348)
-  start_pts <- st_as_sf(sim_df, 
-                        coords = c("lon_previous", 
-                                   "lat_previous"), 
-                        crs = 4326) %>% st_transform(3348)
-  
-  keep <- (lengths(st_intersects(end_pts, glws_proj)) > 0) |
-    (lengths(st_intersects(start_pts, glws_proj)) > 0)
-  
-  # Reproject filtered tracks to match flights_sf CRS
-  sim_all[keep, ] %>% st_transform(crs = st_crs(flights_sf))
+  return(sim_flights_sf) # Station-to-station flights (sf) ready for prioritizrPrep_pipeline
 }
 
-####################################
-#running the simulate tower function
 
-# Load and prepare the Great Lakes watershed polygon
-GLWatershed <- st_read("./greatlakes_subbasins/greatlakes_subbasins.shp")
-GLWS_union  <- st_transform(st_union(GLWatershed), crs = 3348)
+###############################
 
-# Load effort files
-spring_effort_by_year <- readRDS("SpringDepsDuration.rds")
-fall_effort_by_year <- readRDS("FallDepsDuration.rds")
+# running the function 
 
-# Single test run for Spring nocturnal birds
-sim_spring_noc <- simulate_tower_brw(
-  flights_sf = flight_noc_bird.pj,
-  effort_df  = spring_effort_by_year,
-  glws_poly = GLWS_union,
-  season  = "Spring Migration",
-  kappa = spring_noc_kappa,
-  seed = 42
-) # yay it worked! so run 200 reps
+### spring nocturnal birds
+spring_noc <- st_read("flight_noc_bird.pj.gpkg")
 
-# Run 200 null replicates for Spring nocturnal birds
-n_reps <- 200
+spring_noc_sim <- run_great_lakes_brw(
+  true_flights_sf = spring_noc,
+  season = "Spring",
+  n_reps = 50,
+  seed = 101
+)
+saveRDS(spring_noc_sim, "spring_noc_sim.rds")
 
-#adding a progress bar because it takes awhile
-sim_reps_spring_noc <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", i, n_reps))
-  
-  simulate_tower_brw(
-    flights_sf = flight_noc_bird.pj,
-    effort_df = spring_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Spring Migration",
-    kappa = spring_noc_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
+# Free RAM before running the next group
+rm(spring_noc, spring_noc_sim)
+gc()
 
-sim_all_spring_noc <- bind_rows(sim_reps_spring_noc)
-saveRDS(sim_all_spring_noc, "sim_all_spring_noc.rds")
+### spring take off birds
+spring_takeoff <- st_read("flight_noc_takeoff.pj.gpkg")
 
-### spring nocturnal takeoff
+spring_takeoff_sim <- run_great_lakes_brw(
+  true_flights_sf = spring_takeoff,
+  season = "Spring",
+  n_reps = 200,
+  seed = 102
+)
 
-# Run 200 null replicates
-n_reps <- 200
+# Save only the station-to-station flight paths table
+saveRDS(spring_takeoff_sim, "spring_takeoff_sim.rds")
 
-#adding a progress bar because it takes awhile
-sim_reps_spring_takeoff <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", 
-                                          i, 
-                                          n_reps))
-  simulate_tower_brw(
-    flights_sf = flight_noc_takeoff.pj,
-    effort_df = spring_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Spring Migration",
-    kappa = spring_takeoff_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
+# Free RAM before running the next group
+rm(spring_takeoff, spring_takeoff_sim)
+gc()
 
-sim_spring_takeoff <- bind_rows(sim_reps_spring_takeoff)
-saveRDS(sim_spring_takeoff, "sim_spring_takeoff.rds")
+### spring landing birds
+spring_land <- st_read("flight_noc_land.pj.gpkg")
 
-### spring nocturnal landing
+spring_land_sim <- run_great_lakes_brw(
+  true_flights_sf = spring_land,
+  season = "Spring",
+  n_reps = 200,
+  seed = 103
+)
 
-# Run 200 null replicates
-n_reps <- 200
+# Save only the station-to-station flight paths table
+saveRDS(spring_land_sim, "spring_land_sim.rds")
 
-sim_reps_spring_land <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", 
-                                          i, 
-                                          n_reps))
-  simulate_tower_brw(
-    flights_sf = flight_noc_land.pj,
-    effort_df = spring_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Spring Migration",
-    kappa = spring_land_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
+# Free RAM before running the next group
+rm(spring_land, spring_land_sim)
+gc()
 
-sim_spring_land <- bind_rows(sim_reps_spring_land)
-saveRDS(sim_spring_land, "sim_spring_land.rds")
+### spring day birds 
 
+spring_day <- st_read("day_birds.pj.gpkg")
 
-### spring diurnal birds
+spring_day_sim <- run_great_lakes_brw(
+  true_flights_sf = spring_day,
+  season = "Spring",
+  n_reps = 200,
+  seed = 103
+)
 
-# Run 200 null replicates
-n_reps <- 200
+# Save only the station-to-station flight paths table
+saveRDS(spring_day_sim, "spring_day_sim.rds")
 
-sim_reps_spring_day <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", 
-                                          i, 
-                                          n_reps))
-  simulate_tower_brw(
-    flights_sf = day_birds.pj,
-    effort_df = spring_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Spring Migration",
-    kappa = spring_day_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
+# Free RAM before running the next group
+rm(spring_day, spring_day_sim)
+gc()
 
-sim_spring_day <- bind_rows(sim_reps_spring_day)
-saveRDS(sim_spring_day, "sim_spring_day.rds")
+### spring bats
 
+spring_bats <- st_read("all_bats.pj.gpkg")
 
-###  spring bats
+spring_bats_sim <- run_great_lakes_brw(
+  true_flights_sf = spring_bats,
+  season = "Spring",
+  n_reps = 200,
+  seed = 104
+)
 
-# Run 200 null replicates
-n_reps <- 200
+# Save only the station-to-station flight paths table
+saveRDS(spring_bats_sim, "spring_bats_sim")
 
-sim_reps_spring_bats <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", 
-                                          i, 
-                                          n_reps))
-  simulate_tower_brw(
-    flights_sf = all_bats.pj,
-    effort_df = spring_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Spring Migration",
-    kappa = spring_bats_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
+# Free RAM before running the next group
+rm(spring_bats, spring_bats_sim)
+gc()
 
-sim_spring_bats <- bind_rows(sim_reps_spring_bats)
-saveRDS(sim_spring_bats, "sim_spring_bats.rds")
+##### Fall
 
-####  Fall season
+### fall nocturnal birds
+fall_noc <- st_read("fall_all_Bird_nocturnal.gpkg")
 
-# Run 200 null replicates for Fall nocturnal birds
-n_reps <- 200
+fall_noc_sim <- run_great_lakes_brw(
+  true_flights_sf = fall_noc,
+  season = "Fall",
+  n_reps = 50,
+  seed = 105
+)
+saveRDS(fall_noc_sim, "fall_noc_sim.rds")
 
-#adding a progress bar because it takes awhile
-sim_reps_fall_noc <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", i, n_reps))
-  
-  simulate_tower_brw(
-    flights_sf = fall_noc_bird,
-    effort_df = fall_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Fall Migration",
-    kappa = fall_noc_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
+# Free RAM before running the next group
+rm(fall_noc, fall_noc_sim)
+gc()
 
-sim_all_fall_noc <- bind_rows(sim_reps_fall_noc)
-saveRDS(sim_all_fall_noc, "sim_all_fall_noc.rds")
+### fall takeoff birds
+fall_takeoff <- st_read("fall_takeoff_Bird_nocturnal.gpkg")
 
-### Fall nocturnal takeoff
+fall_takeoff_sim <- run_great_lakes_brw(
+  true_flights_sf = fall_takeoff,
+  season = "Fall",
+  n_reps = 200,
+  seed = 106
+)
+saveRDS(fall_takeoff_sim, "fall_takeoff_sim.rds")
 
-# Run 200 null replicates
-n_reps <- 200
+# Free RAM before running the next group
+rm(fall_takeoff, fall_takeoff_sim)
+gc()
 
-#adding a progress bar because it takes awhile
-sim_reps_fall_takeoff <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", 
-                                          i, 
-                                          n_reps))
-  simulate_tower_brw(
-    flights_sf = fall_takeoff_bird,
-    effort_df = fall_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Fall Migration",
-    kappa = fall_takeoff_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
+### fall landing birds
+fall_land <- st_read("fall_land_Bird_nocturnal.gpkg")
 
-sim_fall_takeoff <- bind_rows(sim_reps_fall_takeoff)
-saveRDS(sim_fall_takeoff, "sim_fall_takeoff.rds")
+fall_land_sim <- run_great_lakes_brw(
+  true_flights_sf = fall_land,
+  season = "Fall",
+  n_reps = 200,
+  seed = 107
+)
+saveRDS(fall_land_sim, "fall_land_sim.rds")
 
-### Fall nocturnal landing
+# Free RAM before running the next group
+rm(fall_land, fall_land_sim)
+gc()
 
-# Run 200 null replicates
-n_reps <- 200
+### fall day birds
 
-sim_reps_fall_land <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", 
-                                          i, 
-                                          n_reps))
-  simulate_tower_brw(
-    flights_sf = fall_land_bird,
-    effort_df = fall_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Fall Migration",
-    kappa = fall_land_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
+fall_day <- st_read("fall_all_Bird_diurnal.gpkg")
+fall_day_sim <- readRDS("fall_day_sim.rds")
 
-sim_fall_land <- bind_rows(sim_reps_fall_land)
-saveRDS(sim_fall_land, "sim_fall_land.rds")
+fall_day_sim <- run_great_lakes_brw(
+  true_flights_sf = fall_day,
+  season = "Fall",
+  n_reps = 200,
+  seed = 108
+)
+saveRDS(fall_day_sim, "fall_day_sim.rds")
 
+# Free RAM before running the next group
+rm(fall_day, fall_day_sim)
+gc()
 
-### Fall diurnal birds
+### Fall bats
 
-# Run 200 null replicates
-n_reps <- 200
+fall_bats <- st_read("fall_bat_Bat_unclassified.gpkg")
 
-sim_reps_fall_day <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", 
-                                          i, 
-                                          n_reps))
-  simulate_tower_brw(
-    flights_sf = fall_day_bird,
-    effort_df = fall_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Fall Migration",
-    kappa = fall_day_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
+fall_bats_sim <- run_great_lakes_brw(
+  true_flights_sf = fall_bats,
+  season = "Fall",
+  n_reps = 200,
+  seed = 108
+)
+saveRDS(fall_bats_sim, "fall_bats_sim.rds")
 
-sim_fall_day <- bind_rows(sim_reps_fall_day)
-saveRDS(sim_fall_day, "sim_fall_day.rds")
+# Free RAM before running the next group
+rm(fall_bats, fall_bats_sim)
+gc()
 
-
-###  Fall bats
-
-# Run 200 null replicates
-n_reps <- 200
-
-sim_reps_fall_bats <- lapply(seq_len(n_reps), function(i) {
-  if (i %% 10 == 0 || i == 1) cat(sprintf("Running replicate %d of %d...\n", 
-                                          i, 
-                                          n_reps))
-  simulate_tower_brw(
-    flights_sf = fall_bats,
-    effort_df = fall_effort_by_year,
-    glws_poly = GLWS_union,
-    season = "Fall Migration",
-    kappa = fall_bats_kappa,
-    seed = 1000 + i
-  ) %>%
-    mutate(sim_rep = i)
-})
-
-sim_fall_bats <- bind_rows(sim_reps_fall_bats)
-saveRDS(sim_fall_bats, "sim_fall_bats.rds")
