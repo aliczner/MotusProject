@@ -341,6 +341,23 @@ htmltools::tags$iframe(
 
 ```
 
+### Simulated spring nocturnal birds
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Spring/nocturnal_birds/Selection_Frequency_Map_nocturnal_birds.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
+
+
 ### Fall all nocturnal birds selection frequency map (effort corrected)
 
 
@@ -374,6 +391,21 @@ htmltools::tags$iframe(
 
 ```
 
+### Simulated fall nocturnal birds
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Fall/nocturnal_birds/Selection_Frequency_Map_nocturnal_birds.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
 
 ### This is the selection frequency for spring nocturnal takeoff (effort corrected)
 
@@ -400,6 +432,22 @@ htmltools::tags$iframe(
 
 htmltools::tags$iframe(
   src = "prioritizrOutput/noLongpoint/Spring Migration/nocturnal_takeoff/Selection_Frequency_Map_nocturnal_takeoff.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
+
+### Simulated Spring takeoff
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Spring/nocturnal_takeoff/Selection_Frequency_Map_nocturnal_takeoff.pdf",
   width = "100%",
   height = "600px",
   style = "border: none;"
@@ -439,6 +487,22 @@ htmltools::tags$iframe(
 
 ```
 
+### Simulated fall nocturnal takeoff 
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Fall/nocturnal_takeoff/Selection_Frequency_Map_nocturnal_takeoff.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
+
 ### This is the selection frequency for spring nocturnal landing (Effort corrected)
 
 ```{r}
@@ -464,6 +528,22 @@ htmltools::tags$iframe(
 
 htmltools::tags$iframe(
   src = "prioritizrOutput/noLongpoint/Spring Migration/nocturnal_land/Selection_Frequency_Map_nocturnal_land.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
+
+### Simulated spring landing
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Spring/nocturnal_land/Selection_Frequency_Map_nocturnal_land.pdf",
   width = "100%",
   height = "600px",
   style = "border: none;"
@@ -503,6 +583,22 @@ htmltools::tags$iframe(
 
 ```
 
+### Simulated Fall nocturnal landing
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Fall/nocturnal_land/Selection_Frequency_Map_nocturnal_land.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
+
 ### The selection frequency for spring diurnal birds (Effort corrected)
 
 ```{r}
@@ -528,6 +624,22 @@ htmltools::tags$iframe(
 
 htmltools::tags$iframe(
   src = "prioritizrOutput/noLongpoint/Spring Migration/day_birds/Selection_Frequency_Map_day_birds.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
+
+### Simulated Spring diurnal migrants
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Spring/day_birds/Selection_Frequency_Map_day_birds.pdf",
   width = "100%",
   height = "600px",
   style = "border: none;"
@@ -567,6 +679,22 @@ htmltools::tags$iframe(
 
 ```
 
+### Simulated Fall diurnal migrants
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Fall/day_birds/Selection_Frequency_Map_day_birds.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
+
 ### The selection frequency for all spring bats (effort corrected)
 
 ```{r}
@@ -598,6 +726,22 @@ htmltools::tags$iframe(
 )
 ```
 
+### Simulated Spring bats
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Spring/bats/Selection_Frequency_Map_bats.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
+
 ### The selection frequency for fall bats (effort corrected)
 
 ```{r}
@@ -623,6 +767,22 @@ htmltools::tags$iframe(
 
 htmltools::tags$iframe(
   src = "prioritizrOutput/noLongpoint/Fall Migration/bats/Selection_Frequency_Map_bats.pdf",
+  width = "100%",
+  height = "600px",
+  style = "border: none;"
+)
+
+```
+
+### Simulated fall bats
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+htmltools::tags$iframe(
+  src = "prioritizrOutput/biasWalk/Fall/bats/Selection_Frequency_Map_bats.pdf",
   width = "100%",
   height = "600px",
   style = "border: none;"
