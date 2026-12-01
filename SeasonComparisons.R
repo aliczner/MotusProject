@@ -166,7 +166,7 @@ compare_selection_frequency(group_name = "day_birds")
 compare_selection_frequency(group_name = "bats")
 
 #===========================================================
-# identifying seasonal hotspots
+# identifying seasonal comparisons
 #===========================================================
 library(terra)    
 library(sf)       
@@ -176,21 +176,10 @@ library(ggplot2)
 
 synthesize_migration_hotspots <- function() {
   
-  # Define group lists and their matching directory 
-  guild_map <- list(
-    list(spring = "nocturnal_birds", 
-         fall = "nocturnal_birds"),
-    list(spring = "nocturnal_takeoff", 
-         fall = "takeoff_birds"),
-    list(spring = "nocturnal_land",    
-         fall = "land_birds"),
-    list(spring = "day_birds",         
-         fall = "diurnal_birds"),
-    list(spring = "all_bats",          
-         fall = "bats")
-  )
+  # removing take off and landing
+  guilds <- c("nocturnal_birds", "day_birds", "bats")
   
-  # mean frequency across scenario for a group/season
+  # Mean frequency across scenarios for a group/season
   get_group_freq <- function(dir_path) {
     files <- list.files(path = dir_path, 
                         pattern = "^scenario_.*\\.rds$", 
@@ -226,8 +215,9 @@ synthesize_migration_hotspots <- function() {
                              b["ymin"], 
                              b["ymax"])
   
-  # Template raster
+  # Template raster from effortCorrected/Spring/nocturnal_birds
   sample_raw <- get_group_freq(file.path("prioritizrOutput", 
+                                         "effortCorrected",
                                          "Spring", 
                                          "nocturnal_birds"))
   template_rast <- terra::rast(ext_template, 
@@ -238,13 +228,15 @@ synthesize_migration_hotspots <- function() {
   fall_rasters <- list()
   
   # Loop through, crop, and resample to template grid
-  for (g in guild_map) {
+  for (g in guilds) {
     s_dir <- file.path("prioritizrOutput", 
+                       "effortCorrected",
                        "Spring", 
-                       g$spring)
+                       g)
     f_dir <- file.path("prioritizrOutput", 
-                       "Fall Migration", 
-                       g$fall)
+                       "effortCorrected",
+                       "Fall", 
+                       g)
     
     # Load and crop Spring
     s_raw <- get_group_freq(s_dir)
@@ -265,11 +257,11 @@ synthesize_migration_hotspots <- function() {
                                 template_rast, 
                                 method = "near")
     
-    spring_rasters[[g$spring]] <- s_resamp
-    fall_rasters[[g$fall]] <- f_resamp
+    spring_rasters[[g]] <- s_resamp
+    fall_rasters[[g]] <- f_resamp
   }
   
-  # Stack and sum across all groups within each season
+  # Stack and sum across the 3 core groups within each season (0 to 3)
   spring_stack <- terra::rast(spring_rasters)
   fall_stack   <- terra::rast(fall_rasters)
   
@@ -280,7 +272,7 @@ synthesize_migration_hotspots <- function() {
                                fun = "sum", 
                                na.rm = TRUE)
   
-  # Fully combined master stack
+  # Fully combined master stack across all 6 group-season layers (0 to 6)
   master_stack <- c(spring_stack, 
                     fall_stack)
   master_hotspot <- terra::app(master_stack, 
@@ -296,8 +288,9 @@ synthesize_migration_hotspots <- function() {
   fall_hotspot <- terra::as.factor(fall_hotspot)
   master_hotspot <- terra::as.factor(master_hotspot)
   
-  # Save rasters 
+  # Save rasters and PDFs inside effortCorrected/Synthesis
   out_dir <- file.path("prioritizrOutput", 
+                       "effortCorrected",
                        "Synthesis")
   if (!dir.exists(out_dir)) dir.create(out_dir, 
                                        recursive = TRUE)
@@ -315,7 +308,7 @@ synthesize_migration_hotspots <- function() {
                                "Master_Invariant_Core_Refugia.tif"), 
                      overwrite = TRUE)
   
-#plotting spring, fall, and both combined
+  # Plotting spring, fall, and both combined
   plot_hotspot <- function(rast_obj, 
                            title_text, 
                            filename_suffix) {
@@ -328,7 +321,7 @@ synthesize_migration_hotspots <- function() {
       scale_fill_viridis_d(
         option = "inferno",
         direction = -1,
-        name = "Overlapping\nGuilds",
+        name = "Overlapping\nGroups",
         na.value = "transparent",
         na.translate = FALSE
       ) +
@@ -364,7 +357,7 @@ synthesize_migration_hotspots <- function() {
                            "Both Seasons", 
                            "Master_Refugia")
   
-  message("Discrete synthesis and plotting complete! Files saved to 'prioritizrOutput/Synthesis/'")
+  message("Discrete synthesis and plotting complete! Files saved to 'prioritizrOutput/effortCorrected/Synthesis/'")
   
   return(list(
     spring_raster = spring_hotspot, 
