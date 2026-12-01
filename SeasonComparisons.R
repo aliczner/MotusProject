@@ -322,11 +322,11 @@ synthesize_migration_hotspots <- function() {
         option = "inferno",
         direction = -1,
         begin = 0.05,
-        end = 0.82,
+        end = 0.94,
         name = "Overlapping\nGroups",
         na.value = "transparent",
         na.translate = FALSE
-      )  +
+      )   +
       theme_minimal() +
       coord_sf(
         crs = 3978,
