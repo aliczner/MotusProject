@@ -321,10 +321,12 @@ synthesize_migration_hotspots <- function() {
       scale_fill_viridis_d(
         option = "inferno",
         direction = -1,
+        begin = 0.05,
+        end = 0.82,
         name = "Overlapping\nGroups",
         na.value = "transparent",
         na.translate = FALSE
-      ) +
+      )  +
       theme_minimal() +
       coord_sf(
         crs = 3978,
