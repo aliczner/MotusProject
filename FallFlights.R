@@ -52,7 +52,7 @@ fall_flight_lines <- st_sf(fall_flight_steps,
 
 fall_flight_lines.pj <- st_transform(fall_flight_lines, crs = 3978)
 
-# Save the master file so it lives permanently in your project directory
+# Save the file
 st_write(fall_flight_lines.pj, "fall_flight_lines_projected.gpkg", delete_layer = TRUE)
 
 #===========================================================
@@ -225,6 +225,9 @@ fall_noc.takeoff <- fall_flight_lines %>%
     between(hours_since_sunset, -0.5, 2)
   )
 
+fall_noc_takeoff.pj <- st_transform(fall_noc.takeoff, crs = 3978)
+st_write(fall_noc_takeoff.pj, "fall_noc_takeoff.pj.gpkg", delete_layer = TRUE)
+
 ### nocturnal landing
 
 fall_noc.landing <- fall_flight_lines %>%  
@@ -252,7 +255,11 @@ fall_noc.landing <- fall_flight_lines %>%
   
   filter(
     between(hours_relative_to_sunrise, -4, 0.5)
+    
   )
+
+fall_noc_land.pj <- st_transform(fall_noc.landing, crs = 3978)
+st_write(fall_noc_land.pj, "fall_noc_land.pj.gpkg", delete_layer = TRUE)
 #==================================================================
 # Multispecies Line Kernel Density Estimation Function
 #===================================================================

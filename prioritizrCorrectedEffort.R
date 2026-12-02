@@ -186,19 +186,16 @@ fall_noc_prep <- prioritizrPrep_pipeline(
   percentiles = c(0.75, 0.50, 0.30)
 )
 
-fall_takeoff_bird <- st_read("fall_takeoff_Bird_nocturnal.gpkg")
 
 fall_takeoff_prep <- prioritizrPrep_pipeline(
-  group_sf = fall_takeoff_bird, 
+  group_sf = fall_noc_takeoff.pj, 
   group_name = "nocturnal_takeoff", 
   season = "Fall",
   percentiles = c(0.75, 0.50, 0.30)
 )
 
-fall_land_bird <- st_read("fall_land_Bird_nocturnal.gpkg")
-
-fall_takeoff_prep <- prioritizrPrep_pipeline(
-  group_sf = fall_land_bird, 
+fall_land_prep <- prioritizrPrep_pipeline(
+  group_sf = fall_noc_land.pj, 
   group_name = "nocturnal_land", 
   season = "Fall",
   percentiles = c(0.75, 0.50, 0.30)
