@@ -260,6 +260,7 @@ fall_noc.landing <- fall_flight_lines %>%
 
 fall_noc_land.pj <- st_transform(fall_noc.landing, crs = 3978)
 st_write(fall_noc_land.pj, "fall_noc_land.pj.gpkg", delete_layer = TRUE)
+
 #==================================================================
 # Multispecies Line Kernel Density Estimation Function
 #===================================================================
