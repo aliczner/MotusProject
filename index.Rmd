@@ -1094,13 +1094,13 @@ htmltools::tags$iframe(
 
 htmltools::tagList(
   htmltools::tags$iframe(
-    src = "raw_composition_takeoff.pdf",
+    src = "landcover_composition_takeoff.pdf",
     width = "100%",
     height = "600px",
     style = "border: none; margin-bottom: 16px;"
   ),
   htmltools::tags$iframe(
-    src = "raw_composition_landing.pdf",
+    src = "landcover_composition_landing.pdf",
     width = "100%",
     height = "600px",
     style = "border: none;"
@@ -1120,13 +1120,13 @@ htmltools::tagList(
 
 htmltools::tagList(
   htmltools::tags$iframe(
-    src = "rsf_selection_takeoff.pdf",
+    src = "rsf_takeoff.pdf",
     width = "100%",
     height = "600px",
     style = "border: none; margin-bottom: 16px;"
   ),
   htmltools::tags$iframe(
-    src = "rsf_selection_landing.pdf",
+    src = "rsf_landing.pdf",
     width = "100%",
     height = "600px",
     style = "border: none;"
@@ -1138,37 +1138,7 @@ htmltools::tagList(
 )
 ```
 
-This output (Irreplaceability Rank Importance) shows which pixels are the most important to keep for a given scenario (so this would have to be done per scenario or select among them). I picked this scenario because it is the biggest in terms of pixels so I assumed it coverd most cases. 
-In this scenario the threshold is the top 75% of the data and target of 50%
 
-```{r}
-#| echo: false
-#| message: false
-#| warning: false
-
-htmltools::tags$iframe(
-  src = "Scenario_7_Rank_Importance_Bird_Map.pdf",
-  width = "100%",
-  height = "600px",
-  style = "border: none;"
-)
-
-```
-
-This is rank importance of all Nocturnal Birds
-```{r}
-#| echo: false
-#| message: false
-#| warning: false
-
-htmltools::tags$iframe(
-  src = "prioritizrOutput/Spring/nocturnal_birds/Scenario_7_Rank_Importance_Map.pdf",
-  width = "100%",
-  height = "600px",
-  style = "border: none;"
-)
-
-```
 
 
 

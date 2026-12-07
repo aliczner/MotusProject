@@ -5,245 +5,176 @@ library(terra)
 library(dplyr)
 library(lwgeom)
 
-
-# extract the current (end) GPS point from a flight sf object
-get_end_points <- function(flight_sf, season_label, behaviour_label) {
-  # Grab the exact end (current) vertex of each LINESTRING
+#this will get the last detection points for each row
+get_end_points <- function(flight_sf, 
+                           season_label, behaviour_label) {
   end_pts <- st_endpoint(flight_sf)
-  
-  pts_sf <- st_sf(
-    flight_sf %>% st_drop_geometry(),
-    geometry = end_pts
-  ) %>%
-    mutate(
-      season    = season_label,
-      behaviour = behaviour_label
-    )
-  
-  return(pts_sf)
+  st_sf(flight_sf %>% st_drop_geometry(), geometry = end_pts) %>%
+    mutate(season = season_label, behaviour = behaviour_label)
 }
 
 all_events <- bind_rows(
-  get_end_points(flight_noc_takeoff.pj,"Spring","Takeoff"),
-  get_end_points(flight_noc_land.pj,"Spring", "Landing"),
-  get_end_points(fall_noc_takeoff.pj,"Fall", "Takeoff"),
+  get_end_points(flight_noc_takeoff.pj, "Spring","Takeoff"),
+  get_end_points(flight_noc_land.pj, "Spring","Landing"),
+  get_end_points(fall_noc_takeoff.pj, "Fall", "Takeoff"),
   get_end_points(fall_noc_land.pj, "Fall", "Landing")
 )
 
-#=============================================================
-# getting the landcover from modis
-
-library(MODISTools)
-library(sf)
-library(dplyr)
-library(purrr)
-library(tidyr)
-
-# Extract WGS84 lat/lon (
 pts_wgs84 <- st_transform(all_events, 4326)
-coords    <- st_coordinates(pts_wgs84)
+coords <- st_coordinates(pts_wgs84)
 
 all_events <- all_events %>%
-  mutate(
-    lon = coords[, 1],
-    lat = coords[, 2]
-  )
+  mutate(lon = coords[, 1], lat = coords[, 2])
 
-# unique station-year 
-unique_station_years <- all_events %>%
-  st_drop_geometry() %>%
-  mutate(
-    modis_yr   = pmin(year_end, 2025),
-    start_date = paste0(modis_yr, "-01-01"),
-    end_date   = paste0(modis_yr, "-12-31")
-  ) %>%
-  distinct(stationID, modis_yr, lat, lon, start_date, end_date)
-
-# Extraction function for landcover with tryCatch and progress counter
-n_total <- nrow(unique_station_years)
-counter <- 0
-
-extract_modis_landcover <- function(lat, lon, start_date, end_date) {
-  counter <<- counter + 1
-  if (counter %% 25 == 0 || counter == 1) {
-    message(sprintf("Querying %d / %d...", counter, n_total))
-  }
-  
-  tryCatch({
-    mt_subset(
-      product  = "MCD12Q1",
-      lat      = lat,
-      lon      = lon,
-      band     = "LC_Type1",
-      start    = start_date,
-      end      = end_date,
-      km_lr    = 0,
-      km_ab    = 0,
-      progress = FALSE
-    )
-  }, error = function(e) {
-    return(NULL)
-  })
-}
-
-# Run pmap across unique station-years and unnest the MODIS results
-station_modis <- unique_station_years %>%
-  mutate(
-    modis_result = pmap(
-      list(
-        lat        = lat,
-        lon        = lon,
-        start_date = start_date,
-        end_date   = end_date
-      ),
-      extract_modis_landcover
-    )
-  ) %>%
-  tidyr::unnest(modis_result) %>%
-  dplyr::select(stationID, modis_yr, value)
-
-# Collapse to strictly 1 value per stationID + modis_yr
-station_modis_unique <- station_modis %>%
-  group_by(stationID, modis_yr) %>%
-  summarise(
-    value = as.integer(names(sort(table(value), decreasing = TRUE))[1]),
-    .groups = "drop"
-  )
-
-# 6. Lookup table for landcover classes
-landLookup <- tibble(
-  value = 1:17,
-  landcover = c(
-    "Evergreen Needleleaf Forest", "Evergreen Broadleaf Forest",
-    "Deciduous Needleleaf Forest", "Deciduous Broadleaf Forest",
-    "Mixed Forests", "Closed Shrublands", "Open Shrublands",
-    "Woody Savannas", "Savannas", "Grasslands", "Permanent Wetlands",
-    "Croplands", "Urban and Built-up", "Cropland/Natural Vegetation Mosaic",
-    "Snow and Ice", "Barren", "Water Bodies"
-  )
-)
-
-#Join landcover classes back 
-events_with_lc <- all_events %>%
-  mutate(modis_yr = pmin(year_end, 2025)) %>%
-  left_join(
-    station_modis_unique,
-    by = c("stationID", "modis_yr"),
-    relationship = "many-to-one"
-  ) %>%
-  left_join(landLookup, by = "value")
-
-# double check row count
-nrow(events_with_lc) == nrow(all_events)
-table(events_with_lc$AnimalType, events_with_lc$season, events_with_lc$behaviour, useNA = "ifany")
-
-#=============================================================
-### testing if there is a difference among landcover classes
-#=============================================================
-
-library(sf)
-library(dplyr)
-library(purrr)
-library(MODISTools)
-
-#=====================================================
-#getting the landcover data
-
-events_with_lc <- readRDS("events_with_lc.rds")
+# load in the fulle data
 fullData <- read.csv("StationPairsFiltered.csv")
 
-# find any stations not in event with lc
-all_stations <- bind_rows(
+all_station_years <- bind_rows(
+  all_events %>% st_drop_geometry() %>% select(stationID, lat, lon, year = year_end),
   fullData %>% select(stationID, lat, lon, year = year_end),
   fullData %>% select(stationID = previousStationID, lat = lat_previous, lon = lon_previous, year = year_start)
 ) %>%
-  filter(!is.na(stationID), !is.na(lat), !is.na(lon)) %>%
+  filter(!is.na(stationID), !is.na(lat), !is.na(lon), !is.na(year)) %>%
   mutate(modis_yr = pmin(year, 2025)) %>%
   distinct(stationID, modis_yr, .keep_all = TRUE)
 
-existing_modis <- events_with_lc %>%
-  st_drop_geometry() %>%
-  distinct(stationID, modis_yr, value, landcover)
+#=============================================================
+# getting the landcover from modis
+#=================================================================
 
-missing_stations <- all_stations %>%
-  anti_join(existing_modis, by = c("stationID", "modis_yr"))
+#creating a new folder
+dir.create("modis_12km_cache", showWarnings = FALSE)
 
-# Collapse to 1 single-year query per unique stationID 
-unique_locs <- missing_stations %>%
+# Collapse to 1 unique row per stationID in Great Lakes 
+#reduces the number of times it needs to query modis 
+unique_stations <- all_station_years %>%
+  filter(lon >= -95, lon <= -70, lat >= 38, lat <= 52) %>%
   group_by(stationID) %>%
   summarise(
-    lat    = first(lat),
-    lon    = first(lon),
-    med_yr = as.integer(median(modis_yr)),
+    lat = first(lat),
+    lon = first(lon),
+    min_yr = min(modis_yr, na.rm = TRUE),
+    max_yr = min(max(modis_yr, na.rm = TRUE), 2024),
     .groups = "drop"
   )
 
-# give live updates
-dir.create("modis_station_cache", showWarnings = FALSE)
-n_locs <- nrow(unique_locs)
-
-for (i in seq_len(n_locs)) {
-  st_id <- unique_locs$stationID[i]
-  cache_file <- file.path("modis_station_cache", paste0("st_", st_id, ".rds"))
+process_one_station <- function(i, st_df) {
+  st_id      <- st_df$stationID[i]
+  cache_file <- file.path("modis_12km_cache", sprintf("st_%s.rds", st_id))
   
-  if (file.exists(cache_file)) next
+  if (file.exists(cache_file)) return(TRUE)
   
-  cat(sprintf("\rStation %d / %d (ID: %s)   ", i, n_locs, st_id))
-  flush.console()
-  
-  res <- tryCatch({
+  raw_sub <- tryCatch({
     mt_subset(
       product  = "MCD12Q1",
-      lat      = unique_locs$lat[i],
-      lon      = unique_locs$lon[i],
-      band     = "LC_Type1",
-      start    = paste0(unique_locs$med_yr[i], "-01-01"),
-      end      = paste0(unique_locs$med_yr[i], "-12-31"),
-      km_lr    = 0,
-      km_ab    = 0,
+      lat = st_df$lat[i],
+      lon  = st_df$lon[i],
+      band = "LC_Type1",
+      start = paste0(st_df$min_yr[i], "-01-01"),
+      end = paste0(st_df$max_yr[i], "-12-31"),
+      km_lr  = 12,
+      km_ab = 12,
       progress = FALSE
     )
   }, error = function(e) NULL)
   
-  if (!is.null(res) && nrow(res) > 0) {
-    saveRDS(res, cache_file)
+  if (is.null(raw_sub) || nrow(raw_sub) == 0) return(FALSE)
+  
+  # calculates the distance once per station
+  pix_coords <- raw_sub %>% distinct(pixel, longitude, latitude)
+  center_pt  <- st_sfc(st_point(c(st_df$lon[i], st_df$lat[i])), 
+                       crs = 4326)
+  pix_pts    <- st_as_sf(pix_coords, 
+                         coords = c("longitude", "latitude"), 
+                         crs = 4326)
+  pix_coords$dist_m <- as.numeric(st_distance(pix_pts, c
+                                              enter_pt))
+  
+  props_df <- raw_sub %>%
+    left_join(select(pix_coords, 
+                     pixel, 
+                     dist_m), 
+              by = "pixel") %>%
+    filter(dist_m <= 12000, value %in% 1:17) %>%
+    mutate(modis_yr = as.integer(substr(calendar_date, 1, 4))) %>%
+    count(modis_yr, value, name = "n_pix") %>%
+    group_by(modis_yr) %>%
+    mutate(
+      stationID = st_id,
+      prop      = n_pix / sum(n_pix)
+    ) %>%
+    ungroup() %>%
+    select(stationID, modis_yr, value, prop)
+  
+  if (nrow(props_df) > 0) {
+    saveRDS(props_df, cache_file)
   }
+  TRUE
 }
+#setup parallel processing so it hopefully goes faster
+n_cores <- max(1, detectCores() - 1)
+cl <- makeCluster(n_cores)
+clusterEvalQ(cl, {
+  library(MODISTools)
+  library(sf)
+  library(dplyr)
+})
+clusterExport(cl, c("unique_stations", 
+                    "process_one_station"), 
+              envir = environment())
 
-#  Combine  results and join back to all missing station-years
-full_lookup <- tibble(
+res <- parLapplyLB(cl, 
+                   seq_len(nrow(unique_stations)), 
+                   process_one_station, 
+                   st_df = unique_stations)
+stopCluster(cl)
+
+# Combine cached 12 km land proportions into wide data format
+landLookup <- tibble(
   value = 1:17,
-  landcover = c(
-    "Evergreen Needleleaf Forest", "Evergreen Broadleaf Forest",
-    "Deciduous Needleleaf Forest", "Deciduous Broadleaf Forest",
-    "Mixed Forests", "Closed Shrublands", "Open Shrublands",
-    "Woody Savannas", "Savannas", "Grasslands", "Permanent Wetlands",
-    "Croplands", "Urban and Built-up", "Cropland/Natural Vegetation Mosaic",
-    "Snow and Ice", "Barren", "Water Bodies"
+  lc_col = c(
+    "prop_evergreen_needleleaf", "prop_evergreen_broadleaf",
+    "prop_deciduous_needleleaf", "prop_deciduous_forest",
+    "prop_mixed_forest", "prop_closed_shrub", "prop_open_shrub",
+    "prop_woody_savanna", "prop_savanna", "prop_grassland",
+    "prop_wetland", "prop_cropland", "prop_urban",
+    "prop_crop_nat_mosaic", "prop_snow_ice", "prop_barren", "prop_water"
   )
 )
 
-cached_files <- list.files("modis_station_cache", pattern = "\\.rds$", full.names = TRUE)
+cached_files <- list.files("modis_12km_cache", pattern = "^st_[0-9]+\\.rds$", full.names = TRUE)
 
-station_lc <- map_dfr(cached_files, function(f) {
-  df <- readRDS(f)
-  st_id <- as.numeric(gsub("^st_|\\.rds$", "", basename(f)))
-  tibble(
-    stationID = st_id,
-    value     = as.integer(names(sort(table(df$value), decreasing = TRUE))[1])
+station_lc_wide <- map_dfr(cached_files, readRDS) %>%
+  left_join(landLookup, by = "value") %>%
+  group_by(stationID, modis_yr, lc_col) %>%
+  summarise(prop = mean(prop, na.rm = TRUE), .groups = "drop") %>%
+  pivot_wider(names_from = lc_col, values_from = prop, values_fill = 0) %>%
+  mutate(
+    prop_forest       = prop_evergreen_needleleaf + prop_evergreen_broadleaf +
+      prop_deciduous_needleleaf + prop_deciduous_forest + prop_mixed_forest,
+    prop_shrub_sav    = prop_closed_shrub + prop_open_shrub + prop_woody_savanna + prop_savanna,
+    prop_cropland_all = prop_cropland + prop_crop_nat_mosaic
   )
-}) %>%
-  left_join(full_lookup, by = "value")
 
-new_modis <- missing_stations %>%
-  select(stationID, modis_yr) %>%
-  inner_join(station_lc, by = "stationID")
+saveRDS(station_lc_wide, "available_stations_12km_props.rds")
 
-available_stations <- bind_rows(existing_modis, new_modis) %>%
-  distinct(stationID, modis_yr, value, landcover)
+# ------------------------------------------------------------------------------
+# Joining the used stations and available stations by year 
+# ------------------------------------------------------------------------------
+max_avail_yr <- max(station_lc_wide$modis_yr, na.rm = TRUE)
 
-saveRDS(available_stations, "available_stations_lc.rds")
-message("\nDone! Saved ", nrow(available_stations), " available station-years.")
+events_with_lc <- all_events %>%
+  mutate(modis_yr = pmin(year_end, max_avail_yr)) %>%
+  left_join(station_lc_wide, by = c("stationID", "modis_yr"), relationship = "many-to-one")
+
+avail_with_lc <- all_station_years %>%
+  filter(lon >= -95, lon <= -70, lat >= 38, lat <= 52) %>%
+  mutate(modis_yr = pmin(modis_yr, max_avail_yr)) %>%
+  left_join(station_lc_wide, by = c("stationID", "modis_yr"), relationship = "many-to-one")
+
+saveRDS(events_with_lc, "events_with_12km_lc.rds")
+saveRDS(avail_with_lc,  "avail_with_12km_lc.rds")
+
 
 #=================================================
 # prepare for analysis
@@ -251,277 +182,483 @@ message("\nDone! Saved ", nrow(available_stations), " available station-years.")
 library(sf)
 library(dplyr)
 library(tidyr)
+library(purrr)
 library(ggplot2)
 library(lme4)
 library(car)
 library(emmeans)
 
-events_with_lc <- readRDS("events_with_lc.rds")
-available_stations <- readRDS("available_stations_lc.rds")
+events_with_lc <- readRDS("events_with_12km_lc.rds")
+available_stations <- readRDS("avail_with_12km_lc.rds")
 
-# Available habitat proportions across all  station
+# get the landcover columns
+lc_cols <- names(events_with_lc)[startsWith(names(events_with_lc), "prop_")]
+
+# Mean available 12 km landcover
 avail_df <- available_stations %>%
-  filter(!is.na(landcover)) %>%
-  distinct(stationID, modis_yr, landcover) %>%
-  count(landcover, name = "n_avail") %>%
-  mutate(pi_avail = n_avail / sum(n_avail))
+  filter(!is.na(prop_cropland)) %>%
+  distinct(stationID, modis_yr, .keep_all = TRUE) %>%
+  summarise(across(all_of(lc_cols), ~ mean(.x, na.rm = TRUE))) %>%
+  pivot_longer(everything(), names_to = "landcover", values_to = "pi_avail")
 
-# exclude singleton Cuckoo n = 1
+# Exclude singleton Cuckoo (n = 1) and Water Bird (n = 15), drop rows missing MODIS data
 df_used <- events_with_lc %>%
   st_drop_geometry() %>%
-  filter(!AnimalType %in% c("Cuckoo", "Water Bird"), !is.na(landcover))
+  filter(!AnimalType %in% c("Cuckoo", "Water Bird"), !is.na(prop_cropland))
+
+# Keep individual habitat classes with >= 1% mean proportion and >= 15 non-zero used events
+keep_lc <- lc_cols[
+  colMeans(df_used[lc_cols], na.rm = TRUE) >= 0.01 &
+    colSums(df_used[lc_cols] > 0, na.rm = TRUE) >= 15
+]
+
+print(keep_lc)
 
 #=================================================
 # RSF GLMM
-
-# Load data
-events_with_lc <- readRDS("events_with_lc.rds")
-available_stations <- readRDS("available_stations_lc.rds")
-
-# exclude Cuckoo n=1 and Water Bird n=15 
-df_used <- events_with_lc %>%
-  st_drop_geometry() %>%
-  filter(!AnimalType %in% c("Cuckoo", "Water Bird"), !is.na(landcover))
-
-# Keep landcover classes with enough events (>= 15 total) 
-keep_lc <- df_used %>%
-  count(landcover) %>%
-  filter(n >= 15) %>%
-  pull(landcover)
-
-df_used <- df_used %>%
-  filter(landcover %in% keep_lc)
-
-# available landcover data
 avail_pool <- available_stations %>%
-  filter(landcover %in% keep_lc) %>%
-  distinct(stationID, modis_yr, landcover)
+  filter(if_all(all_of(keep_lc), ~ !is.na(.x))) %>%
+  distinct(stationID, modis_yr, across(all_of(keep_lc)))
 
 rsf_used <- df_used %>%
-  select(tagDeployID, modis_yr, season, behaviour, AnimalType, landcover) %>%
+  select(tagDeployID, modis_yr, season, behaviour, AnimalType, all_of(keep_lc)) %>%
   mutate(used = 1L)
 
 set.seed(42)
+# Sample 10 available station-years per used event within the same year
 rsf_avail <- rsf_used %>%
   select(tagDeployID, modis_yr, season, behaviour, AnimalType) %>%
   slice(rep(seq_len(n()), each = 10)) %>%
   group_by(modis_yr) %>%
-  mutate(
-    landcover = sample(
-      avail_pool$landcover[avail_pool$modis_yr == cur_group()$modis_yr],
-      size    = n(),
-      replace = TRUE
-    )
-  ) %>%
+  group_modify(~ {
+    pool_yr <- avail_pool %>% filter(modis_yr == .y$modis_yr)
+    sampled_rows <- pool_yr[sample(nrow(pool_yr), size = nrow(.x), replace = TRUE), keep_lc]
+    bind_cols(.x, sampled_rows)
+  }) %>%
   ungroup() %>%
   mutate(used = 0L)
 
 rsf_data <- bind_rows(rsf_used, rsf_avail) %>%
   mutate(
     season = factor(season, levels = c("Spring", "Fall")),
-    behaviour  = factor(behaviour, levels = c("Takeoff", "Landing")),
-    AnimalType = relevel(factor(AnimalType), ref = "Songbird"),
-    landcover = relevel(factor(landcover), ref = "Croplands"),
+    behaviour = factor(behaviour, levels = c("Takeoff", "Landing")),
+    AnimalType  = relevel(factor(AnimalType), ref = "Songbird"),
     tagDeployID = factor(tagDeployID)
   )
 
-# RSF GLMM testing landcover selection and all interactions
-rsf_mod <- glmer(
-  used ~ landcover * season +
-    landcover * behaviour +
-    landcover * AnimalType +
-    landcover:season:behaviour +
-    (1 | tagDeployID),
-  data    = rsf_data,
-  family  = binomial(link = "logit"),
-  control = glmerControl(optimizer = "bobyqa", optCtrl = list(maxfun = 1e5))
-)
+# Fit continuous RSF GLMM for eachlandcover class 
+#extract Type II ANOVA + slopes
 
-#hypothesis tests (Type II Wald Chi-Square table)
-anova_res <- car::Anova(rsf_mod, type = "II")
-print(anova_res)
-
-#=========================================
-# posthoc contrast 1: spring v. fall in each landcover and behaviour
-
-library(emmeans)
-library(dplyr)
-library(ggplot2)
-
-# Increase emmeans reference grid limit 
 emm_options(rg.limit = 50000)
 
-emm_sb <- emmeans(rsf_mod, ~ season | landcover * behaviour)
-season_pairs <- contrast(emm_sb, method = "pairwise") %>%
-  summary(infer = TRUE) %>%
-  as.data.frame() %>%
-  filter(p.value < 0.05)
+# Ensure only the 10 individual ungrouped IGBP classes are used
+keep_lc <- setdiff(keep_lc, c("prop_forest", "prop_shrub_sav", "prop_cropland_all"))
 
-print(season_pairs %>% 
-        select(landcover, behaviour, estimate, SE, z.ratio, p.value))
-#positive value = stronger selection in spring than fall
+# Fit continuous RSF GLMM including AnimalType x Behaviour and AnimalType x Season interactions
+rsf_results <- map(keep_lc, function(lc_var) {
+  fml <- as.formula(sprintf(
+    "used ~ %s * season * behaviour + %s * AnimalType * behaviour + %s * AnimalType * season + (1 | tagDeployID)",
+    lc_var, lc_var, lc_var
+  ))
+  
+  mod <- glmer(
+    fml,
+    data = rsf_data,
+    family  = binomial(link = "logit"),
+    control = glmerControl(optimizer = "bobyqa", optCtrl = list(maxfun = 1e5))
+  )
+  
+  list(
+    landcover = lc_var,
+    model = mod,
+    anova = car::Anova(mod, type = "II")
+  )
+})
+names(rsf_results) <- keep_lc
 
-# ==============================================================================
-# Posthoc 2 takeoff v land in each landcover x season
+#=========================================
+# posthoc contrasts
+library(tibble)
 
-emm_bs <- emmeans(rsf_mod, ~ behaviour | landcover * season)
-behav_pairs <- contrast(emm_bs, method = "pairwise") %>%
-  summary(infer = TRUE) %>%
-  as.data.frame() %>%
-  filter(p.value < 0.05)
+# 1. Type II Wald Chi-Square ANOVA table (all landcovers combined)
+anova_summary <- map_dfr(rsf_results, function(res) {
+  as.data.frame(res$anova) %>%
+    rownames_to_column("term") %>%
+    filter(grepl("^prop_", term)) %>%
+    mutate(landcover = res$landcover, .before = 1)
+}) %>%
+  group_by(term) %>%
+  mutate(p_adj = p.adjust(`Pr(>Chisq)`, method = "fdr")) %>%
+  ungroup()
 
-print(behav_pairs %>% select(landcover, season, estimate, SE, z.ratio, p.value))
-#positive = higher selection in takeoff
+# 2. Selection slopes for every AnimalType x Season x Behaviour combination
+all_slopes <- map_dfr(rsf_results, function(res) {
+  lc_var <- res$landcover
+  tr <- emtrends(res$model, ~ AnimalType | season * behaviour, var = lc_var)
+  
+  summary(tr, infer = TRUE) %>%
+    as.data.frame() %>%
+    rename(slope = 4) %>%
+    mutate(
+      landcover       = lc_var,
+      slope_per_10pct = slope / 10, # log-odds change per 10% habitat increase
+      .before = 1
+    )
+})
 
-# ==============================================================================
-# posthoc 3 animal type differences within each landcover
+# 3. Takeoff vs. Landing contrasts within each AnimalType and Season
+behav_by_guild_season <- map_dfr(rsf_results, function(res) {
+  lc_var <- res$landcover
+  tr <- emtrends(res$model, ~ behaviour | AnimalType * season, var = lc_var)
+  
+  contrast(tr, method = "pairwise") %>% # Takeoff - Landing
+    summary(infer = TRUE) %>%
+    as.data.frame() %>%
+    mutate(landcover = lc_var, .before = 1)
+})
 
-emm_guild <- emmeans(rsf_mod, ~ AnimalType | landcover)
-guild_pairs <- contrast(emm_guild, 
-                        method = "pairwise",
-                        adjust = "tukey") %>%
-  summary(infer = TRUE) %>%
-  as.data.frame() %>%
-  filter(p.value < 0.05)
+# 4. Spring vs. Fall contrasts within each AnimalType and Behaviour
+season_by_guild_behav <- map_dfr(rsf_results, function(res) {
+  lc_var <- res$landcover
+  tr <- emtrends(res$model, ~ season | AnimalType * behaviour, var = lc_var)
+  
+  contrast(tr, method = "pairwise") %>% # Spring - Fall
+    summary(infer = TRUE) %>%
+    as.data.frame() %>%
+    mutate(landcover = lc_var, .before = 1)
+})
 
+# 5. Pairwise AnimalType (guild) contrasts within each Behaviour and Season
+guild_contrasts <- map_dfr(rsf_results, function(res) {
+  lc_var <- res$landcover
+  tr <- emtrends(res$model, ~ AnimalType | season * behaviour, var = lc_var)
+  
+  contrast(tr, method = "pairwise") %>%
+    summary(infer = TRUE) %>%
+    as.data.frame() %>%
+    mutate(landcover = lc_var, .before = 1)
+})
 
-print(guild_pairs %>% 
-        select(landcover, contrast, estimate, SE, z.ratio, p.value))
+# Save everything in one R object 
+rsf_outputs <- list(
+  models = rsf_results,
+  anova_summary         = anova_summary,
+  all_slopes = all_slopes,
+  behav_by_guild_season = behav_by_guild_season,
+  season_by_guild_behav = season_by_guild_behav,
+  guild_contrasts = guild_contrasts
+)
+saveRDS(rsf_outputs, "rsf_12km_results_with_animaltype.rds")
 
-# Save all post-hoc tables
-write.csv(as.data.frame(summary(contrast(emm_sb, 
-                                         "pairwise"), 
-                                infer = TRUE)), 
-          "posthoc_season_shifts.csv", 
-          row.names = FALSE)
-write.csv(as.data.frame(summary(contrast(emm_bs, 
-                                         "pairwise"), 
-                                infer = TRUE)), 
-          "posthoc_behaviour_shifts.csv", 
-          row.names = FALSE)
-write.csv(as.data.frame(summary(contrast(emm_guild, 
-                                         "pairwise", 
-                                         adjust = "tukey"), 
-                                infer = TRUE)), 
-          "posthoc_guild_differences.csv", 
-          row.names = FALSE)
+# Export
+dir.create("rsf_tables", showWarnings = FALSE)
+write.csv(anova_summary,"rsf_tables/01_anova_summary.csv", row.names = FALSE)
+write.csv(all_slopes, "rsf_tables/02_subgroup_slopes.csv", row.names = FALSE)
+write.csv(behav_by_guild_season, "rsf_tables/03_takeoff_vs_landing.csv", row.names = FALSE)
+write.csv(season_by_guild_behav, "rsf_tables/04_spring_vs_fall.csv", row.names = FALSE)
+write.csv(guild_contrasts,"rsf_tables/05_animaltype_contrasts.csv", row.names = FALSE)
+# ====================================================
+# need to get the significant factors and interactions
+#======================================================
 
-#==========================================================
+library(dplyr)
+library(tidyr)
+
+# Clea labels so every land cover class has identical term names
+sig_matrix <- anova_summary %>%
+  mutate(
+    effect = gsub("^prop_[a-z_]+", "Habitat", term),
+    sig    = case_when(
+      p_adj < 0.001 ~ "***",
+      p_adj < 0.01  ~ "**",
+      p_adj < 0.05  ~ "*",
+      `Pr(>Chisq)` < 0.05 ~ "(unadj *)",
+      TRUE          ~ ""
+    )
+  ) %>%
+  select(landcover, effect, sig) %>%
+  pivot_wider(names_from = effect, values_from = sig)
+
+print(sig_matrix %>% 
+        select(landcover, contains(":")), width = Inf, n = Inf)
+
+#================================================================
 #making the landcover plot
-
-library(emmeans)
+#===============================================================
 library(dplyr)
 library(tidyr)
 library(ggplot2)
+library(scales)
 
-emm_options(rg.limit = 50000)
+# Map column names to clean facet labels
+lc_label_map <- c(
+  "prop_cropland" = "Croplands",
+  "prop_crop_nat_mosaic" = "Cropland/Nat. Veg. Mosaic",
+  "prop_savanna" = "Savannas",
+  "prop_grassland" = "Grasslands",
+  "prop_wetland" = "Permanent Wetlands",
+  "prop_water" = "Water Bodies",
+  "prop_mixed_forest" = "Mixed Forests",
+  "prop_woody_savanna" = "Woody Savannas",
+  "prop_urban" = "Urban and Built-up",
+  "prop_deciduous_forest" = "Deciduous Broadleaf Forest"
+)
 
-# Countused per combination so n = 0 cells will be blanked out
-used_counts <- rsf_used %>%
-  count(landcover, season, 
-        behaviour, 
-        AnimalType, 
-        name = "n_used")
+lc_clean_levels <- unname(lc_label_map)
+lc_cols_plot <- names(lc_label_map)
 
-# Extract model predictions and blank out n = 0 cells
-pred_df <- emmeans(rsf_mod, ~ landcover * season * behaviour * AnimalType) %>%
-  summary(infer = TRUE) %>%
-  as.data.frame() %>%
-  left_join(used_counts, by = c("landcover", "season", "behaviour", "AnimalType")) %>%
+# Use exact guild levels present in your data (ordered with Songbird at top)
+preferred_order <- c("Songbird", "Aerial Insectivore", "Raptor", "Rail", "Shorebird", "Bat")
+present_guilds <- unique(na.omit(as.character(rsf_used$AnimalType)))
+guild_levels <- c(intersect(preferred_order, present_guilds), setdiff(present_guilds, preferred_order))
+
+# Mean 12 km USED buffer proportions per season x behaviour x AnimalType
+used_props <- rsf_used %>%
+  filter(!is.na(AnimalType)) %>%
+  group_by(season, behaviour, AnimalType) %>%
+  summarise(across(all_of(lc_cols_plot), ~ mean(.x, na.rm = TRUE)), .groups = "drop") %>%
+  pivot_longer(
+    cols      = all_of(lc_cols_plot),
+    names_to  = "lc_col",
+    values_to = "prop"
+  ) %>%
+  mutate(landcover = lc_label_map[lc_col]) %>%
+  complete(
+    season     = c("Spring", "Fall"),
+    behaviour  = c("Takeoff", "Landing"),
+    AnimalType = guild_levels,
+    landcover  = lc_clean_levels,
+    fill       = list(prop = 0)
+  ) %>%
   mutate(
-    n_used        = replace_na(n_used, 0L),
-    rel_selection = ifelse(n_used == 0, NA_real_, emmean - log(0.1)),
-    ci_low        = ifelse(n_used == 0, NA_real_, asymp.LCL - log(0.1)),
-    ci_high       = ifelse(n_used == 0, NA_real_, asymp.UCL - log(0.1)),
-    sig_vs_avail  = case_when(
-      is.na(rel_selection) ~ NA_character_,
-      ci_low > 0           ~ "Selected (> Availability)",
-      ci_high < 0          ~ "Avoided (< Availability)",
-      TRUE                 ~ "Not Significant"
-    ),
-    sig_vs_avail = factor(
-      sig_vs_avail,
-      levels = c("Selected (> Availability)", "Not Significant", "Avoided (< Availability)")
-    )
-  )
-
-# Order landcover highest to lowest
-lc_order <- pred_df %>%
-  group_by(landcover) %>%
-  summarise(mean_sel = mean(rel_selection, na.rm = TRUE)) %>%
-  arrange(mean_sel) %>%
-  pull(landcover)
-
-# Match labels
-pred_df <- pred_df %>%
-  mutate(
-    landcover  = factor(landcover, levels = lc_order),
+    landcover  = factor(landcover, levels = lc_clean_levels),
     season     = factor(season, levels = c("Spring", "Fall")),
-    AnimalType = factor(
-      as.character(AnimalType),
-      levels = c("Songbird", "Aerial Insectivore", "Raptor", "Rail", "Shorebird")
-    )
+    behaviour  = factor(behaviour, levels = c("Takeoff", "Landing")),
+    AnimalType = factor(AnimalType, levels = rev(guild_levels))
   )
+
+# Mean 12 km AVAILABLE buffer proportions across available station-years
+avail_lines <- rsf_data %>%
+  filter(used == 0) %>%
+  summarise(across(all_of(lc_cols_plot), ~ mean(.x, na.rm = TRUE))) %>%
+  pivot_longer(
+    cols      = all_of(lc_cols_plot),
+    names_to  = "lc_col",
+    values_to = "avail_prop"
+  ) %>%
+  mutate(
+    landcover   = factor(lc_label_map[lc_col], levels = lc_clean_levels),
+    avail_label = paste0("Avail: ", round(avail_prop * 100, 1), "%")
+  )
+
+#  x-axis upper limit so bars + "Avail:" labels never clip
+x_max <- max(c(used_props$prop, avail_lines$avail_prop), na.rm = TRUE) * 1.22
+y_top <- length(guild_levels) + 0.55
+
+# 3. Plot function: separate Takeoff & Landing figures
+make_behav_comp_plot <- function(behav_name, plot_title) {
+  df_u <- filter(used_props, behaviour == behav_name)
   
-pred_df <- pred_df %>%
-  mutate(
-    landcover  = factor(landcover, levels = lc_order),
-    season     = factor(season, levels = c("Spring", "Fall")),
-    AnimalType = factor(AnimalType, levels = guild_levels)
-  )
-
-#  function to generate identical, clean styling for Takeoff and Landing
-make_rsf_plot <- function(df_sub, 
-                          plot_title) {
-  ggplot(df_sub, aes(x = rel_selection, y = landcover, colour = sig_vs_avail)) +
-    geom_vline(xintercept = 0, linetype = "dashed", colour = "grey40", linewidth = 0.6) +
-    geom_errorbarh(
-      aes(xmin = ci_low, xmax = ci_high),
-      height    = 0.25,
-      linewidth = 0.65,
-      na.rm     = TRUE
+  ggplot(df_u, aes(x = prop, y = AnimalType, fill = season)) +
+    geom_col(position = position_dodge(width = 0.75), width = 0.68) +
+    geom_vline(
+      data = avail_lines,
+      aes(xintercept = avail_prop),
+      linetype  = "dashed",
+      colour    = "black",
+      linewidth = 0.65
     ) +
-    geom_point(size = 2.6, na.rm = TRUE) +
-    facet_grid(AnimalType ~ season) +
-    scale_colour_manual(
-      values = c(
-        "Selected (> Availability)" = "blue",  
-        "Not Significant"    = "grey55",   
-        "Avoided (< Availability)"  = "red"  
-      ),
-      na.translate = FALSE
+    geom_text(
+      data = avail_lines,
+      aes(x = avail_prop, y = y_top, label = avail_label),
+      hjust       = -0.08,
+      size        = 3.0,
+      colour      = "grey20",
+      inherit.aes = FALSE
+    ) +
+    facet_wrap(~ landcover, ncol = 2) +
+    scale_x_continuous(
+      labels = percent_format(accuracy = 1),
+      limits = c(0, x_max),
+      expand = expansion(mult = c(0, 0.02))
+    ) +
+    scale_y_discrete(expand = expansion(add = c(0.5, 1.05))) +
+    scale_fill_manual(
+      values = c("Spring" = "#1b9e77", "Fall" = "#d95f02")
     ) +
     labs(
-      title  = plot_title,
-      x      = "Relative Selection Strength (Log-Odds vs. Station Availability ± 95% CI)",
-      y      = NULL,
-      colour = "Selection Status"
+      title = plot_title,
+      x     = "Mean 12 km Buffer Proportion (%)",
+      y     = NULL,
+      fill  = "Season"
     ) +
     theme_bw(base_size = 11) +
     theme(
       panel.grid.minor = element_blank(),
+      panel.spacing    = unit(0.6, "lines"),
+      axis.text.y      = element_text(size = 9.5),
       strip.background = element_rect(fill = "grey94"),
-      strip.text.y     = element_text(angle = 0, hjust = 0),
+      strip.text       = element_text(face = "bold", size = 10),
       legend.position  = "top",
       plot.title       = element_text(face = "bold", size = 12)
     )
 }
 
-# save both plots with shared x-axis limits for easy comparison
-x_limits <- range(c(pred_df$ci_low, 
-                    pred_df$ci_high), na.rm = TRUE)
+p_comp_takeoff <- make_behav_comp_plot("Takeoff", "A. Takeoff 12 km Landcover Composition vs. Station Availability")
+p_comp_landing <- make_behav_comp_plot("Landing", "B. Landing 12 km Landcover Composition vs. Station Availability")
 
-p_takeoff <- make_rsf_plot(filter(pred_df,
-                                  behaviour == "Takeoff"), 
-                           "A. Takeoff Landcover Selection") +
-  coord_cartesian(xlim = x_limits)
+ggsave("raw_composition_12km_takeoff.png", p_comp_takeoff, width = 9.5, height = 10.5, dpi = 300)
+ggsave("raw_composition_12km_takeoff.pdf", p_comp_takeoff, width = 9.5, height = 10.5, device = cairo_pdf)
+ggsave("raw_composition_12km_landing.png", p_comp_landing, width = 9.5, height = 10.5, dpi = 300)
+ggsave("raw_composition_12km_landing.pdf", p_comp_landing, width = 9.5, height = 10.5, device = cairo_pdf)
 
-p_landing <- make_rsf_plot(filter(pred_df,
-                                  behaviour == "Landing"),
-                           "B. Landing Landcover Selection") +
-  coord_cartesian(xlim = x_limits)
+#================================================
+#RSF results plot
+lc_label_map <- c(
+  "prop_cropland" = "Croplands",
+  "prop_crop_nat_mosaic" = "Cropland/Nat. Veg. Mosaic",
+  "prop_savanna" = "Savannas",
+  "prop_grassland" = "Grasslands",
+  "prop_wetland" = "Permanent Wetlands",
+  "prop_water" = "Water Bodies",
+  "prop_mixed_forest" = "Mixed Forests",
+  "prop_woody_savanna" = "Woody Savannas",
+  "prop_urban" = "Urban and Built-up",
+  "prop_deciduous_forest" = "Deciduous Broadleaf Forest"
+)
 
-ggsave("rsf_selection_takeoff.png", p_takeoff, width = 9.5, height = 10, dpi = 300)
-ggsave("rsf_selection_landing.png", p_landing, width = 9.5, height = 10, dpi = 300)
-ggsave("rsf_selection_takeoff.pdf", p_takeoff, width = 9.5, height = 11, device = cairo_pdf)
-ggsave("rsf_selection_landing.pdf", p_landing, width = 9.5, height = 11, device = cairo_pdf)
+lc_clean_levels <- unname(lc_label_map)
+lc_cols_plot    <- names(lc_label_map)
+
+preferred_order <- c("Songbird", "Aerial Insectivore", "Raptor", "Rail", "Shorebird", "Bat")
+present_guilds  <- unique(na.omit(as.character(all_slopes$AnimalType)))
+guild_levels    <- c(intersect(preferred_order, present_guilds), setdiff(present_guilds, preferred_order))
+
+slope_plot_df <- all_slopes %>%
+  filter(landcover %in% lc_cols_plot) %>%
+  mutate(
+    landcover  = factor(lc_label_map[landcover], levels = lc_clean_levels),
+    season     = factor(season, levels = c("Spring", "Fall")),
+    behaviour  = factor(behaviour, levels = c("Takeoff", "Landing")),
+    AnimalType = factor(AnimalType, levels = rev(guild_levels)),
+    est_10     = slope,
+    lcl_10     = asymp.LCL,
+    ucl_10     = asymp.UCL,
+    selection  = case_when(
+      lcl_10 > 0 ~ "Selected",
+      ucl_10 < 0 ~ "Avoided",
+      TRUE       ~ "Neutral"
+    ),
+    selection  = factor(selection, levels = c("Selected", "Avoided", "Neutral"))
+  ) %>%
+  filter(SE < 15)
+
+make_rsf_slope_plot <- function(behav_name, plot_title) {
+  df_b <- filter(slope_plot_df, behaviour == behav_name)
+  
+  ggplot(df_b, aes(x = est_10, y = AnimalType, colour = selection, shape = season)) +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = "grey30") +
+    geom_errorbarh(
+      aes(xmin = lcl_10, xmax = ucl_10),
+      position  = position_dodge(width = 0.6),
+      height    = 0.25,
+      linewidth = 0.65
+    ) +
+    geom_point(position = position_dodge(width = 0.6), size = 2.6) +
+    facet_wrap(~ landcover, ncol = 2, scales = "free_x") +
+    scale_colour_manual(
+      values = c(
+        "Selected" = "blue",
+        "Avoided" = "red",
+        "Neutral" = "grey55"
+      ),
+      drop = FALSE
+    ) +
+    scale_shape_manual(values = c("Spring" = 16, "Fall" = 17)) +
+    labs(
+      title  = plot_title,
+      x      = "RSF Selection Slope (Log-Odds, ±95% CI)",
+      y      = NULL,
+      colour = "Habitat Response",
+      shape  = "Season"
+    ) +
+    theme_bw(base_size = 11) +
+    theme(
+      panel.grid.minor = element_blank(),
+      panel.spacing    = unit(0.6, "lines"),
+      axis.text.y      = element_text(size = 9.5),
+      strip.background = element_rect(fill = "grey94"),
+      strip.text       = element_text(face = "bold", size = 10),
+      legend.position  = "top",
+      legend.box       = "horizontal",
+      plot.title       = element_text(face = "bold", size = 12)
+    )
+}
+
+p_rsf_takeoff <- make_rsf_slope_plot("Takeoff", "A. Takeoff 12 km Habitat Selection Slopes")
+p_rsf_landing <- make_rsf_slope_plot("Landing", "B. Landing 12 km Habitat Selection Slopes")
+
+ggsave("rsf_slopes_12km_takeoff.png", p_rsf_takeoff, width = 9.5, height = 10.5, dpi = 300)
+ggsave("rsf_slopes_12km_takeoff.pdf", p_rsf_takeoff, width = 9.5, height = 10.5, device = cairo_pdf)
+ggsave("rsf_slopes_12km_landing.png", p_rsf_landing, width = 9.5, height = 10.5, dpi = 300)
+ggsave("rsf_slopes_12km_landing.pdf", p_rsf_landing, width = 9.5, height = 10.5, device = cairo_pdf)
+
+#===============================================
+#prints the results for the text
+#==================================================
+
+# 1. Takeoff vs. Landing slope differences 
+sig_behav <- behav_by_guild_season %>%
+  filter(p.value < 0.05) %>%
+  select(landcover, AnimalType, season, estimate, SE, z.ratio, p.value) %>%
+  arrange(landcover, AnimalType, season)
+
+print(as_tibble(sig_behav), n = Inf)
+
+# 2. Spring vs. Fall slope differences 
+sig_season <- season_by_guild_behav %>%
+  filter(p.value < 0.05) %>%
+  select(landcover, AnimalType, behaviour, estimate, SE, z.ratio, p.value) %>%
+  arrange(landcover, AnimalType, behaviour)
+
+print(as_tibble(sig_season), n = Inf)
+
+# 3. Also compute pooled Takeoff vs. Landing contrasts for forests & savanna
+#    (where Habitat:behaviour is *** without a 3-way guild interaction)
+behav_pooled <- map_dfr(rsf_results, function(res) {
+  lc_var <- res$landcover
+  tr <- emtrends(res$model, ~ behaviour, var = lc_var)
+  
+  contrast(tr, method = "pairwise") %>% # Takeoff - Landing averaged over season & guild
+    summary(infer = TRUE) %>%
+    as.data.frame() %>%
+    mutate(landcover = lc_var, .before = 1)
+}) %>%
+  filter(p.value < 0.05)
+
+print(behav_pooled %>% select(landcover, estimate, SE, z.ratio, p.value))
+
+
+# 1. See all 10 land covers (without filtering p < 0.05) to spot inflated SEs
+behav_pooled_all <- map_dfr(rsf_results, function(res) {
+  lc_var <- res$landcover
+  tr <- emtrends(res$model, ~ behaviour, var = lc_var)
+  
+  contrast(tr, method = "pairwise") %>%
+    summary(infer = TRUE) %>%
+    as.data.frame() %>%
+    mutate(landcover = lc_var, .before = 1)
+})
+print(behav_pooled_all %>% select(landcover, estimate, SE, z.ratio, p.value))
+
+# 2. Sample-size-weighted Takeoff vs. Landing contrast (matches Type II ANOVA weighting)
+behav_weighted <- map_dfr(rsf_results, function(res) {
+  lc_var <- res$landcover
+  tr <- emtrends(res$model, ~ behaviour, var = lc_var, weights = "proportional")
+  
+  contrast(tr, method = "pairwise") %>%
+    summary(infer = TRUE) %>%
+    as.data.frame() %>%
+    mutate(landcover = lc_var, .before = 1)
+})
+print(behav_weighted %>% filter(p.value < 0.05) %>% select(landcover, estimate, SE, z.ratio, p.value))
