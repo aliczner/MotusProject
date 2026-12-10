@@ -1085,33 +1085,57 @@ htmltools::tags$iframe(
 
 ## Landcover for take off and landing
 
-### Available vs used landcover classes takeoff
+ Available vs used landcover classes takeoff
+the top is 12 km buffer and the bottom is 50 km buffer
 
 ```{r}
+#| label: rsf-raw-composition
 #| echo: false
 #| message: false
 #| warning: false
 
 htmltools::tagList(
   htmltools::tags$iframe(
-    src = "landcover_composition_takeoff.pdf",
+    src = "rsf_tables_12km/raw_comp_guild_12km.pdf",
     width = "100%",
     height = "600px",
     style = "border: none; margin-bottom: 16px;"
   ),
   htmltools::tags$iframe(
-    src = "landcover_composition_landing.pdf",
+    src = "rsf_tables_50km/raw_comp_guild_50km.pdf",
     width = "100%",
     height = "600px",
     style = "border: none;"
+  ),
+  htmltools::tags$p(
+    style = "font-size: 0.9em; color: #555555; margin-top: 8px;",
+    "Mean proportional landcover composition around used versus available Motus stations at 12 km (top) and 50 km (bottom) buffer scales across behaviours and guilds (seasons pooled)."
   )
 )
 
 ```
 
 
-### RSF Landcover Selection
+### RSF Landcover Selection (12 km and 50 km radius)
 
+There is a separate model for each land cover class.
+The response variable is used (proportion from 0 - 1) of that particular landcover class
+The 1 = how much of the current landcover class is at the station the bird was detected at and the 0 is how much is available - 10 towers within 150 km that the bird was not detected at and the proportion of landcover that is there. 
+
+prob = proportion of that landcover
+for each landcover class:
+
+used ~ (prob * season x behaviour (land/takeoff))
+                          +
+      (prob * guild x behaviour (land/takeoff))
+                          +
+      (prob * guild x season)
+                          +
+                  (1|tagID)
+                  
+the top plot is 12 km 
+the bottom plot is 50 km
+                          
 ```{r}
 #| label: rsf-selection
 #| echo: false
@@ -1120,24 +1144,23 @@ htmltools::tagList(
 
 htmltools::tagList(
   htmltools::tags$iframe(
-    src = "rsf_takeoff.pdf",
+    src = "rsf_tables_12km/fig2_slopes_12km.pdf",
     width = "100%",
-    height = "600px",
+    height = "650px",
     style = "border: none; margin-bottom: 16px;"
   ),
   htmltools::tags$iframe(
-    src = "rsf_landing.pdf",
+    src = "rsf_tables_50km/fig2_slopes_50km.pdf",
     width = "100%",
-    height = "600px",
+    height = "650px",
     style = "border: none;"
   ),
   htmltools::tags$p(
     style = "font-size: 0.9em; color: #555555; margin-top: 8px;",
-    "Relative landcover selection strength (log-odds ± 95% CI relative to station availability) for takeoff (A) and landing (B) across seasons and species groups."
+    "Relative landcover selection strength (log-odds ± 95% CI relative to station availability) at 12 km (top) and 50 km (bottom) buffer scales across behaviours, seasons, and guilds. Asterisks (*) denote statistically significant selection or avoidance (p < 0.05)."
   )
 )
 ```
-
 
 
 
