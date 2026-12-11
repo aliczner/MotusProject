@@ -63,38 +63,23 @@ library(patchwork)
 library(sf)
 library(terra)
 library(tidyterra)
+library(cowplot)
 
-#defining the study are extent
+# Defining the study area extent
 bbox_wgs84 <- sf::st_bbox(c(xmin = -92.7, 
                             xmax = -72.9, 
                             ymin = 37, 
                             ymax = 49), 
                           crs = 4326)
 
-# getting the ESRI basemap for plotting
+# Getting the ESRI basemap for plotting
 tiles <- maptiles::get_tiles(x = bbox_wgs84, 
                              provider = "Esri.WorldGrayCanvas", 
                              zoom = 8, 
                              crop = TRUE)
 b <- sf::st_bbox(tiles)
 
-### making a bubble plot for detections
-
-spring_station_coords <- bind_rows(
-  flight_lines %>% 
-    st_drop_geometry() %>% 
-    select(lon, lat),
-  
-  flight_lines %>% 
-    st_drop_geometry() %>% 
-    select(lon = lon_previous, lat = lat_previous)
-) %>% 
-  filter(!is.na(lon) & !is.na(lat)) %>%
-  group_by(lon, lat) %>%
-  summarise(total_detections = n(), .groups = "drop") %>%
-  sf::st_as_sf(coords = c("lon", "lat"), crs = 4326) 
-
-# make the plot
+# 1. Map (Panel A) 
 spring_bubble_map <- ggplot() +
   tidyterra::geom_spatraster_rgb(data = tiles) +
   geom_sf(data = spring_station_coords, 
@@ -104,7 +89,8 @@ spring_bubble_map <- ggplot() +
           alpha = 0.6, 
           shape = 21) +
   scale_size_continuous(
-    range = c(1.2, 6), 
+    range = c(1.2, 6),
+    breaks = c(50, 150, 250),
     name = "Station detections"
   ) +
   coord_sf(
@@ -113,76 +99,90 @@ spring_bubble_map <- ggplot() +
     ylim = c(b["ymin"], b["ymax"]), 
     expand = FALSE
   ) +
-  labs(
-    title = "A",
-    x = "", 
-    y = ""
-  )+
+  annotate("text", x = b["xmin"] + 0.35, y = b["ymax"] - 0.35, 
+           label = "A", fontface = "bold", size = 5, hjust = 0, vjust = 1) +
+  labs(x = NULL, y = NULL) +
   theme_minimal() +
   theme(
     legend.position = "inside",
-    legend.position.inside = c(0.99,0.99),
-    legend.justification = c(1,1),
+    legend.position.inside = c(0.28, 0.99),
+    legend.justification = c(0, 1),
     legend.direction = "horizontal",
     legend.title.position = "top",
-    legend.background = element_rect(fill = alpha("white", 0.8), colour = NA),
-    legend.text = element_text(size = 8),
-    legend.title = element_text(size = 9)
+    legend.background = element_rect(fill = alpha("white", 0.85), colour = "grey80", linewidth = 0.3),
+    legend.margin = margin(3, 6, 3, 6),
+    legend.title = element_text(size = 8, face = "bold"),
+    legend.text  = element_text(size = 7.5),
+    plot.margin  = margin(2, 2, 2, 2)
   )
 
-### tagging site effort plot
-
-#getting the coordinates
-spring_tagging_plot_df <- flight_lines %>%
-  st_drop_geometry() %>%
-  select(lon = lon_tagSite, lat = lat_tagSite) %>%
-  filter(!is.na(lon), !is.na(lat)) %>%
-  count(lon, lat, name = "num_tagged") %>%
-  st_as_sf(coords = c("lon", "lat"), crs = 4326) %>%
-  mutate(x = st_coordinates(.)[, 1]) %>%
-  st_drop_geometry()
-
-# making the effort plot
-
+# 2. Bottom panel: Tagging effort by Longitude (Panel B)
 spring_tagging_lon <- ggplot(spring_tagging_plot_df, 
-                           aes(x = x, 
-                               y = num_tagged)) +
+                             aes(x = x, y = num_tagged)) +
   geom_segment(aes(xend = x, y = 0, yend = num_tagged),
-               color = "black", linewidth = 2) +
+               color = "black", linewidth = 1.8) +
+  scale_y_continuous(breaks = c(0, 200, 400), expand = expansion(mult = c(0, 0.08))) +
+  coord_cartesian(xlim = unname(c(b["xmin"], b["xmax"])), expand = FALSE) +
+  annotate("text", x = b["xmin"] + 0.35, y = Inf, 
+           label = "B", fontface = "bold", size = 5, hjust = 0, vjust = 1.3) +
+  labs(x = "Longitude", y = "Individuals\nTagged") +
   theme_minimal() +
-  coord_cartesian(xlim = unname(c(b["xmin"], 
-                                  b["xmax"])), 
-                  expand = FALSE) +
-  labs(title = "B",
-       x = "longitude", 
-       y = "Individuals Tagged") +
-  theme(panel.grid.minor = element_blank())
+  theme(
+    panel.grid.minor = element_blank(),
+    plot.margin = margin(2, 2, 2, 2)
+  )
 
-#putting both figures together
-xlims = c(b["xmin"], b["xmax"]) 
-ylims = c(b["ymin"], b["ymax"])
+# 3. Right panel: Tagging effort by Latitude (Panel C)
+spring_tagging_lat <- ggplot(spring_tagging_plot_df, 
+                             aes(x = num_tagged, y = y)) +
+  geom_segment(aes(x = 0, xend = num_tagged, yend = y),
+               color = "black", linewidth = 1.8) +
+  scale_x_continuous(breaks = c(0, 200, 400), expand = expansion(mult = c(0, 0.08))) +
+  coord_cartesian(ylim = unname(c(b["ymin"], b["ymax"])), expand = FALSE) +
+  annotate("text", x = Inf, y = b["ymax"] - 0.35, 
+           label = "C", fontface = "bold", size = 5, hjust = 1.3, vjust = 1) +
+  labs(x = "Individuals\nTagged", y = NULL) +
+  theme_minimal() +
+  theme(
+    panel.grid.minor = element_blank(),
+    axis.text.y  = element_blank(),
+    axis.ticks.y = element_blank(),
+    plot.margin  = margin(2, 2, 2, 2)
+  )
+
+# Align the left/right edges of A and B, and top/bottom edges of A and C
+aligned_vert <- cowplot::align_plots(spring_bubble_map, spring_tagging_lon, align = "v", axis = "lr")
+aligned_horz <- cowplot::align_plots(aligned_vert[[1]], spring_tagging_lat, align = "h", axis = "tb")
+
+pA <- aligned_horz[[1]]
+pB <- aligned_vert[[2]]
+pC <- aligned_horz[[2]]
+
+# 2. Measure exact map panel aspect ratio after axes/labels are accounted for
+xlims <- c(b["xmin"], b["xmax"])
+ylims <- c(b["ymin"], b["ymax"])
 asp_map <- diff(ylims) / (diff(xlims) * cos(mean(ylims) * pi / 180))
-asp_b   <- asp_map * 0.35   # plot B height relative to the map; change 0.35 to taste
 
-spring_tagging_lon <- spring_tagging_lon +
-  theme(aspect.ratio = asp_b)
+# 3. Set canvas dimensions where the map panel fills 100% of its box
+# Total width = 9.0 in; Panel C gets 1.5 in, map + y-axis gets 7.5 in
+w <- 9.0
+right_w <- 1.5
+map_box_w <- w - right_w
+# Map raster width is ~map_box_w minus ~0.55 in for latitude labels ("48°N")
+map_raster_w <- map_box_w - 0.55
+map_raster_h <- map_raster_w * asp_map
+# Add ~0.35 in for longitude labels ("90°W") + 1.35 in for Panel B
+bottom_h <- 1.35
+h <- map_raster_h + 0.35 + bottom_h
 
-spring_composite_figure <- spring_bubble_map / spring_tagging_lon +
-  plot_layout(heights = c(asp_map, asp_b)) &
-  theme(plot.margin = margin(3, 5, 3, 5))
+# 4. Place aligned grobs with zero gap
+spring_composite_figure <- ggdraw() +
+  draw_grob(pA, x = 0, y = bottom_h / h, width = map_box_w / w, height = (h - bottom_h) / h) +
+  draw_grob(pC, x = map_box_w / w, y = bottom_h / h, width = right_w / w, height = (h - bottom_h) / h) +
+  draw_grob(pB, x = 0, y = 0, width = map_box_w / w, height = bottom_h / h)
 
-# Save at a size that fits the map's shape
-w <- 9
-h <- (w - 1) * (asp_map + asp_b) + 1.2   # ~1" for the y-axis text, ~1.2" for titles and the x-axis
-ggsave("spring_composite.png", spring_composite_figure, 
-       width = w, 
-       height = h, 
-       dpi = 300)
-ggsave("spring_composite.pdf",
-       spring_composite_figure, 
-       width = w,
-       height = h, 
-       dpi = 300)
+ggsave("spring_composite.png", spring_composite_figure, width = w, height = h, dpi = 300, bg = "white")
+ggsave("spring_composite.pdf", spring_composite_figure, width = w, height = h, dpi = 300, bg = "white")
 
 # just search effort
 flight_lines %>%
