@@ -156,7 +156,7 @@ knitr::include_graphics("spring_timing_nocturnal.png")
 #| warning: false
 #| out-width: "100%"
 
-knitr::include_graphics("FallDiurnalFlightsBarplot.png")
+knitr::include_graphics("fall_timing_diurnal.png")
 
 ```
 
@@ -168,7 +168,7 @@ knitr::include_graphics("FallDiurnalFlightsBarplot.png")
 #| warning: false
 #| out-width: "100%"
 
-knitr::include_graphics("FallMixedFlightsBarplot.png")
+knitr::include_graphics("fall_timing_mixed.png")
 
 ```
 
@@ -180,7 +180,7 @@ knitr::include_graphics("FallMixedFlightsBarplot.png")
 #| warning: false
 #| out-width: "100%"
 
-knitr::include_graphics("FallNocturnalFlightsBarplot.png")
+knitr::include_graphics("fall_timing_nocturnal.png")
 
 ```
 

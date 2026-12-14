@@ -233,23 +233,22 @@ flight_lines %>%
 #===============================================
 # flight timing plot with actual flight time included
 #==============================================
-
 library(dplyr)
 library(ggplot2)
 library(lubridate)
 library(sf)
 
-# 1. Convert UTC timestamps to local Eastern clock time (America/Toronto) and centre on midnight
+# 1. Convert UTC end timestamps to local Eastern clock time (America/Toronto) and centre on midnight
 flight_timing_local <- flight_lines %>%
   st_drop_geometry() %>%
   filter(!is.na(MigrateTime), MigrateTime %in% c("diurnal", "mixed", "nocturnal")) %>%
   mutate(
-    start_local   = with_tz(ymd_hms(tsStart_utc, tz = "UTC"), tzone = "America/Toronto"),
+    end_local     = with_tz(ymd_hms(tsEnd_utc, tz = "UTC"), tzone = "America/Toronto"),
     sunset_local  = with_tz(ymd_hms(sunset_utc_current, tz = "UTC"), tzone = "America/Toronto"),
     sunrise_local = with_tz(ymd_hms(sunrise_utc_current, tz = "UTC"), tzone = "America/Toronto"),
     
-    start_hr       = hour(start_local) + minute(start_local) / 60 + second(start_local) / 3600,
-    clock_centered = ifelse(start_hr >= 12, start_hr - 24, start_hr),
+    end_hr         = hour(end_local) + minute(end_local) / 60 + second(end_local) / 3600,
+    clock_centered = ifelse(end_hr >= 12, end_hr - 24, end_hr),
     
     sunset_hr_raw  = hour(sunset_local) + minute(sunset_local) / 60 + second(sunset_local) / 3600,
     sunset_hr      = ifelse(sunset_hr_raw >= 12, sunset_hr_raw - 24, sunset_hr_raw),
@@ -311,7 +310,7 @@ make_timing_subset <- function(df, season_name, timing_group) {
     ) +
     labs(
       title = paste0(season_name, " - ", timing_group),
-      x = "Local Time (Eastern Time)",
+      x = "Local Time of Flight End (Eastern Time)",
       y = NULL
     ) +
     theme_minimal() +
@@ -325,26 +324,18 @@ make_timing_subset <- function(df, season_name, timing_group) {
   attr(p, "rec_height") <- max(3.2, n_species * 0.28 + 1.4)
   return(p)
 }
-  
 
-# 3. Generate all 6 plots in memory
+# 3. Generate Fall plots in memory
 spring_diurnal   <- make_timing_subset(flight_timing_local, "Spring Migration", "Diurnal")
 spring_mixed     <- make_timing_subset(flight_timing_local, "Spring Migration", "Mixed")
 spring_nocturnal <- make_timing_subset(flight_timing_local, "Spring Migration", "Nocturnal")
 
-fall_diurnal     <- make_timing_subset(flight_timing_local, "Fall Migration",   "Diurnal")
-fall_mixed       <- make_timing_subset(flight_timing_local, "Fall Migration",   "Mixed")
-fall_nocturnal   <- make_timing_subset(flight_timing_local, "Fall Migration",   "Nocturnal")
-
-# 4. Preview each plot in RStudio (use the blue arrows in the Plots pane to flip between them)
+# 4. Preview each plot in RStudio
 spring_diurnal
 spring_mixed
 spring_nocturnal
-fall_diurnal
-fall_mixed
-fall_nocturnal
 
-# 5. Save plots once 
+# 5. Save plots once approved
 plots_to_save <- list(
   spring_timing_diurnal   = spring_diurnal,
   spring_timing_mixed     = spring_mixed,

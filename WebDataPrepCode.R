@@ -236,12 +236,12 @@ flightInfo_df <- cleaned_backwards %>%
   arrange(tagDeployID, tsEnd_dt) %>%
   group_by(tagDeployID) %>%
   mutate(
-    flight_type = if_else(movement_duration_hours > 12, 
-                          "incidence", 
+    flight_type = if_else(movement_duration_hours > 12,
+                          "incidence",
                           "flight"),
     
     # Flag start of new flight or put incidence
-    is_new_flight = flight_type == "flight" & 
+    is_new_flight = flight_type == "flight" &
       (row_number() == 1 | lag(flight_type) == "incidence"),
     
     # Track flight sequence numbers
@@ -255,8 +255,8 @@ flightInfo_df <- cleaned_backwards %>%
   ) %>%
   group_by(tagDeployID, flight_ID) %>%
   mutate(
-    step_speed_kmh = if_else(travelDurationHours > 0, 
-                             distance_km / travelDurationHours, 
+    step_speed_kmh = if_else(travelDurationHours > 0,
+                             distance_km / travelDurationHours,
                              0),
     current_bearing = bearing(cbind(lon_previous, lat_previous),
                               cbind(lon, lat)),
@@ -266,22 +266,33 @@ flightInfo_df <- cleaned_backwards %>%
   ) %>%
   ungroup() %>%
   mutate(
-    tsStart_utc = ymd_hms(tsStart_dt, tz = "UTC"),
-    tsEnd_utc = ymd_hms(tsEnd_dt, tz = "UTC"),
+    tsStart_utc          = ymd_hms(tsStart_dt, tz = "UTC"),
+    tsEnd_utc            = ymd_hms(tsEnd_dt, tz = "UTC"),
     sunrise_utc_previous = ymd_hms(sunrise_utc_previous, tz = "UTC"),
-    sunset_utc_current  = ymd_hms(sunset_utc_current, tz = "UTC"),
+    sunrise_utc_current  = ymd_hms(sunrise_utc_current, tz = "UTC"),
+    sunset_utc_current   = ymd_hms(sunset_utc_current, tz = "UTC"),
     
+    # Step-level classification: strictly between sunrise and sunset -> "daylight", else "night"
     diel_period = case_when(
-      tsStart_utc >= sunrise_utc_previous & 
-        tsEnd_utc <= sunset_utc_current ~ "daylight",
+      !is.na(tsStart_utc) & !is.na(tsEnd_utc) &
+        !is.na(sunrise_utc_current) & !is.na(sunset_utc_current) &
+        tsStart_utc > sunrise_utc_current & tsEnd_utc < sunset_utc_current ~ "daylight",
       TRUE ~ "night"
-    ),
-    
+    )
   ) %>%
-  # Clean up temporary calculations
+  # Whole-flight classification: "daylight" only if EVERY step in the flight is "daylight"
+  group_by(tagDeployID, flight_ID) %>%
+  mutate(
+    flight_diel_period = case_when(
+      flight_type == "incidence" ~ diel_period,
+      all(diel_period == "daylight") ~ "daylight",
+      TRUE ~ "night"
+    )
+  ) %>%
+  ungroup() %>%
   select(
-    -current_bearing, 
-    -next_bearing,
+    -current_bearing,
+    -next_bearing
   )
 # adding the subbasin information to the dataframe
 #needs to be done separately for current vs previous station
