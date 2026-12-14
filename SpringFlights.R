@@ -230,9 +230,139 @@ flight_lines %>%
     strip.text = element_text(size = 11)
   )
 
+#===============================================
+# flight timing plot with actual flight time included
+#==============================================
+
+library(dplyr)
+library(ggplot2)
+library(lubridate)
+library(sf)
+
+# 1. Convert UTC timestamps to local Eastern clock time (America/Toronto) and centre on midnight
+flight_timing_local <- flight_lines %>%
+  st_drop_geometry() %>%
+  filter(!is.na(MigrateTime), MigrateTime %in% c("diurnal", "mixed", "nocturnal")) %>%
+  mutate(
+    start_local   = with_tz(ymd_hms(tsStart_utc, tz = "UTC"), tzone = "America/Toronto"),
+    sunset_local  = with_tz(ymd_hms(sunset_utc_current, tz = "UTC"), tzone = "America/Toronto"),
+    sunrise_local = with_tz(ymd_hms(sunrise_utc_current, tz = "UTC"), tzone = "America/Toronto"),
+    
+    start_hr       = hour(start_local) + minute(start_local) / 60 + second(start_local) / 3600,
+    clock_centered = ifelse(start_hr >= 12, start_hr - 24, start_hr),
+    
+    sunset_hr_raw  = hour(sunset_local) + minute(sunset_local) / 60 + second(sunset_local) / 3600,
+    sunset_hr      = ifelse(sunset_hr_raw >= 12, sunset_hr_raw - 24, sunset_hr_raw),
+    
+    sunrise_hr_raw = hour(sunrise_local) + minute(sunrise_local) / 60 + second(sunrise_local) / 3600,
+    sunrise_hr     = ifelse(sunrise_hr_raw >= 12, sunrise_hr_raw - 24, sunrise_hr_raw),
+    
+    MigrateTime = factor(MigrateTime,
+                         levels = c("diurnal", "mixed", "nocturnal"),
+                         labels = c("Diurnal", "Mixed", "Nocturnal")),
+    season = factor(season, levels = c("Spring Migration", "Fall Migration"))
+  ) %>%
+  filter(!is.na(clock_centered), !is.na(season))
+
+# 2. Build the plot object and store its recommended height (without saving yet)
+make_timing_subset <- function(df, season_name, timing_group) {
+  
+  season_all <- df %>% filter(season == season_name)
+  ss_early  <- quantile(season_all$sunset_hr, 0.05, na.rm = TRUE)
+  ss_median <- median(season_all$sunset_hr, na.rm = TRUE)
+  ss_late   <- quantile(season_all$sunset_hr, 0.95, na.rm = TRUE)
+  
+  sr_early  <- quantile(season_all$sunrise_hr, 0.05, na.rm = TRUE)
+  sr_median <- median(season_all$sunrise_hr, na.rm = TRUE)
+  sr_late   <- quantile(season_all$sunrise_hr, 0.95, na.rm = TRUE)
+  
+  sub_df <- season_all %>%
+    filter(MigrateTime == timing_group) %>%
+    group_by(species) %>%
+    mutate(
+      total_flights = n(),
+      species_label = paste0(species, " (", total_flights, ")")
+    ) %>%
+    ungroup()
+  
+  n_species <- n_distinct(sub_df$species)
+  if (n_species == 0) return(NULL)
+  
+  p <- ggplot(sub_df, aes(x = clock_centered, y = reorder(species_label, clock_centered, median))) +
+    # Seasonal sunset-to-sunrise shift window (light) + core night (darker)
+    annotate("rect", xmin = ss_early, xmax = sr_late, ymin = -Inf, ymax = Inf,
+             fill = "#31263E", alpha = 0.07) +
+    annotate("rect", xmin = ss_late, xmax = sr_early, ymin = -Inf, ymax = Inf,
+             fill = "#31263E", alpha = 0.14) +
+    geom_vline(xintercept = c(ss_median, sr_median),
+               linetype = "dashed", color = "#ECA72C", linewidth = 0.8) +
+    # Raw points only (with slight vertical jitter so overlapping flights separate)
+    geom_jitter(aes(color = diel_period), height = 0.2, width = 0, alpha = 0.7, size = 1.8) +
+    scale_color_manual(
+      values = c("daylight" = "#ECA72C", "night" = "#31263E"),
+      labels = c("daylight" = "Daylight", "night" = "Night"),
+      name = "Diel Period"
+    ) +
+    scale_x_continuous(
+      limits = c(-12, 12),
+      breaks = seq(-12, 12, by = 3),
+      labels = c("12:00", "15:00", "18:00", "21:00", "00:00", "03:00", "06:00", "09:00", "12:00"),
+      expand = c(0.01, 0.01)
+    ) +
+    labs(
+      title = paste0(season_name, " - ", timing_group),
+      x = "Local Time (Eastern Time)",
+      y = NULL
+    ) +
+    theme_minimal() +
+    theme(
+      plot.title = element_text(face = "bold", size = 12),
+      legend.position = "bottom",
+      panel.grid.minor = element_blank(),
+      axis.text.y = element_text(size = 9)
+    )
+  
+  attr(p, "rec_height") <- max(3.2, n_species * 0.28 + 1.4)
+  return(p)
+}
+  
+
+# 3. Generate all 6 plots in memory
+spring_diurnal   <- make_timing_subset(flight_timing_local, "Spring Migration", "Diurnal")
+spring_mixed     <- make_timing_subset(flight_timing_local, "Spring Migration", "Mixed")
+spring_nocturnal <- make_timing_subset(flight_timing_local, "Spring Migration", "Nocturnal")
+
+fall_diurnal     <- make_timing_subset(flight_timing_local, "Fall Migration",   "Diurnal")
+fall_mixed       <- make_timing_subset(flight_timing_local, "Fall Migration",   "Mixed")
+fall_nocturnal   <- make_timing_subset(flight_timing_local, "Fall Migration",   "Nocturnal")
+
+# 4. Preview each plot in RStudio (use the blue arrows in the Plots pane to flip between them)
+spring_diurnal
+spring_mixed
+spring_nocturnal
+fall_diurnal
+fall_mixed
+fall_nocturnal
+
+# 5. Save plots once 
+plots_to_save <- list(
+  spring_timing_diurnal   = spring_diurnal,
+  spring_timing_mixed     = spring_mixed,
+  spring_timing_nocturnal = spring_nocturnal
+)
+
+for (fname in names(plots_to_save)) {
+  p <- plots_to_save[[fname]]
+  if (!is.null(p)) {
+    h <- attr(p, "rec_height")
+    ggsave(paste0(fname, ".png"), p, width = 8, height = h, dpi = 300, bg = "white")
+    ggsave(paste0(fname, ".pdf"), p, width = 8, height = h, dpi = 300, bg = "white")
+  }
+}
+
 #================================================
 # checking flight timing
-#=================================================
+#================================================
 
 flight_time_summary <- flight_lines %>%
   group_by(MigrateTime, species, diel_period) %>%

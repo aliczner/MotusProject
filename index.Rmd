@@ -109,8 +109,7 @@ Flights are colour coded by the timing of the flight: daytime, or night flight
 
 Day flights = any flight that started and ended between sunrise and sunset
 Night flights  = everything else. 
-
-NEXT STEPS: changing to show detection history by time rather than coarse categories of flight times. 
+ 
 
 ### diurnal spring species (total detection = 267, 12 species)
 
@@ -120,7 +119,7 @@ NEXT STEPS: changing to show detection history by time rather than coarse catego
 #| warning: false
 #| out-width: "100%"
 
-knitr::include_graphics("DiurnalFlightsBarplot.png")
+knitr::include_graphics("spring_timing_diurnal.png")
 
 ```
 
@@ -133,7 +132,7 @@ knitr::include_graphics("DiurnalFlightsBarplot.png")
 #| warning: false
 #| out-width: "100%"
 
-knitr::include_graphics("MixedFlightsBarplot.png")
+knitr::include_graphics("spring_timing_mixed.png")
 
 ```
 
@@ -145,7 +144,7 @@ knitr::include_graphics("MixedFlightsBarplot.png")
 #| warning: false
 #| out-width: "100%"
 
-knitr::include_graphics("NocturnalFlightsBarplot.png")
+knitr::include_graphics("spring_timing_nocturnal.png")
 
 ```
 
