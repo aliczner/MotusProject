@@ -28,12 +28,3 @@ project_outreach <- flightInfo_geo %>%
 write.csv(project_outreach, "Motus_TagProject_Outreach.csv", row.names = FALSE)
 
 
-library(motus)
-library(dplyr)
-
-# Check exact arguments for metadata retrieval in your installed version of `motus`
-args(motus::metadata)
-
-# Authenticate with your Motus credentials (prompting or passing your login)
-# Example pattern — check `?motus::metadata` for exact parameter names in your version:
-proj_ids <- unique(na.omit(project_outreach$tagProjectID))
